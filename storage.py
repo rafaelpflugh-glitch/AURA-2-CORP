@@ -10,6 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from config import AUDIO_DIR, DATA_DIR, EXPORTS_DIR, MEETINGS_DIR, ensure_dirs
+from services.vaults import (
+    DEFAULT_VAULT_ID,
+    VaultLockedError,
+    decrypt_bytes_for_vault,
+    decrypt_json_payload,
+    encrypt_bytes_for_vault,
+    encrypt_json_payload,
+    get_vault,
+    is_vault_encrypted,
+    is_vault_unlocked,
+)
 
 AGENDA_FILE = DATA_DIR / "agenda.json"
 
@@ -24,15 +35,24 @@ def create_meeting(
     participants: str = "",
     lens: str = "solucoes_digitais",
     local_only: bool = False,
+    vault_id: str = DEFAULT_VAULT_ID,
 ) -> dict[str, Any]:
     ensure_dirs()
+    vid = (vault_id or DEFAULT_VAULT_ID).strip() or DEFAULT_VAULT_ID
+    vault = get_vault(vid)
+    if not vault:
+        vid = DEFAULT_VAULT_ID
+    elif vault["locked"]:
+        raise VaultLockedError(vid)
+
     meeting_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     meeting = {
         "id": meeting_id,
+        "vault_id": vid,
         "title": title.strip() or f"Reunião {datetime.now().strftime('%d/%m/%Y %H:%M')}",
         "mode": mode,
         "participants": participants.strip(),
-        "lens": lens or "solucoes_digitais",
+        "lens": lens or (vault["default_lens"] if vault else "solucoes_digitais"),
         "local_only": bool(local_only),
         "audio_file": None,
         "created_at": now_iso(),
@@ -69,9 +89,12 @@ def _meeting_path(meeting_id: str) -> Path:
 
 def save_meeting(meeting: dict[str, Any]) -> dict[str, Any]:
     ensure_dirs()
+    meeting.setdefault("vault_id", DEFAULT_VAULT_ID)
     meeting["updated_at"] = now_iso()
+    vid = meeting["vault_id"] or DEFAULT_VAULT_ID
+    to_write = encrypt_json_payload(vid, meeting["id"], meeting)
     path = _meeting_path(meeting["id"])
-    path.write_text(json.dumps(meeting, indent=2, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(to_write, indent=2, ensure_ascii=False), encoding="utf-8")
     return meeting
 
 
@@ -79,8 +102,10 @@ def load_meeting(meeting_id: str) -> dict[str, Any] | None:
     path = _meeting_path(meeting_id)
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    data = decrypt_json_payload(raw)
     # Retrocompatibilidade com reuniões criadas antes das novas propriedades
+    data.setdefault("vault_id", DEFAULT_VAULT_ID)
     data.setdefault("lens", "solucoes_digitais")
     data.setdefault("local_only", False)
     data.setdefault("audio_file", None)
@@ -92,15 +117,41 @@ def load_meeting(meeting_id: str) -> dict[str, Any] | None:
     return data
 
 
-def list_meetings() -> list[dict[str, Any]]:
+def count_meetings_by_vault() -> dict[str, int]:
+    """Conta quantas reuniões existem em cada cofre (funciona mesmo para cofres trancados)."""
     ensure_dirs()
+    counts: dict[str, int] = {}
+    for path in MEETINGS_DIR.glob("*.json"):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            vid = raw.get("vault_id") or DEFAULT_VAULT_ID
+            counts[vid] = counts.get(vid, 0) + 1
+        except Exception:
+            continue
+    return counts
+
+
+def list_meetings(vault_id: str | None = None) -> list[dict[str, Any]]:
+    ensure_dirs()
+    target_vid = (vault_id or "").strip() or None
+    if target_vid and not is_vault_unlocked(target_vid):
+        raise VaultLockedError(target_vid)
+
     items = []
     for path in sorted(MEETINGS_DIR.glob("*.json"), reverse=True):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            item_vid = raw.get("vault_id") or DEFAULT_VAULT_ID
+            if target_vid and item_vid != target_vid:
+                continue
+            if raw.get("encrypted") and not is_vault_unlocked(item_vid):
+                continue
+            data = decrypt_json_payload(raw)
             items.append(
                 {
                     "id": data.get("id", path.stem),
+                    "vault_id": item_vid,
+                    "encrypted": bool(raw.get("encrypted")) or is_vault_encrypted(item_vid),
                     "title": data.get("title", path.stem),
                     "mode": data.get("mode", "presencial"),
                     "lens": data.get("lens", "solucoes_digitais"),
@@ -112,9 +163,87 @@ def list_meetings() -> list[dict[str, Any]]:
                     "has_minutes": bool(data.get("final_minutes")),
                 }
             )
+        except VaultLockedError:
+            continue
         except Exception:
             continue
     return items
+
+
+def reencrypt_vault_meetings(vault_id: str) -> int:
+    """Regrava todas as reuniões e áudios de um cofre usando a criptografia AES-256-GCM ativa."""
+    ensure_dirs()
+    updated = 0
+    for path in MEETINGS_DIR.glob("*.json"):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if (raw.get("vault_id") or DEFAULT_VAULT_ID) != vault_id:
+            continue
+        meeting = decrypt_json_payload(raw)
+        meeting["vault_id"] = vault_id
+        save_meeting(meeting)
+        audio_name = meeting.get("audio_file")
+        if audio_name:
+            audio_path = AUDIO_DIR / audio_name
+            if audio_path.exists():
+                blob = audio_path.read_bytes()
+                if not blob.startswith(b"AURAENC1"):
+                    audio_path.write_bytes(encrypt_bytes_for_vault(vault_id, blob))
+        updated += 1
+    return updated
+
+
+def move_meeting_to_vault(meeting: dict[str, Any], target_vault_id: str) -> dict[str, Any]:
+    """Move uma reunião entre cofres destrancados, criptografando ou descriptografando em disco."""
+    target_vid = (target_vault_id or DEFAULT_VAULT_ID).strip() or DEFAULT_VAULT_ID
+    vault = get_vault(target_vid)
+    if not vault:
+        raise ValueError("Cofre de destino não encontrado.")
+    if vault["locked"]:
+        raise VaultLockedError(target_vid)
+
+    old_vid = meeting.get("vault_id") or DEFAULT_VAULT_ID
+    if old_vid == target_vid:
+        return meeting
+
+    # Converte áudio em disco se existir
+    audio_name = meeting.get("audio_file")
+    if audio_name:
+        audio_path = AUDIO_DIR / audio_name
+        if audio_path.exists():
+            plain_audio = decrypt_bytes_for_vault(old_vid, audio_path.read_bytes())
+            audio_path.write_bytes(encrypt_bytes_for_vault(target_vid, plain_audio))
+
+    meeting["vault_id"] = target_vid
+    return save_meeting(meeting)
+
+
+def get_meeting_disk_preview(meeting_id: str) -> dict[str, Any]:
+    """Mostra os primeiros bytes/estrutura do arquivo salvo em disco (útil para auditoria de criptografia)."""
+    path = _meeting_path(meeting_id)
+    if not path.exists():
+        raise FileNotFoundError("Reunião não encontrada em disco.")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if raw.get("encrypted"):
+        ct = str(raw.get("ciphertext") or "")
+        return {
+            "encrypted": True,
+            "alg": raw.get("alg", "AES-256-GCM"),
+            "vault_id": raw.get("vault_id", DEFAULT_VAULT_ID),
+            "filename": path.name,
+            "nonce_preview": raw.get("nonce", ""),
+            "ciphertext_preview": (ct[:120] + "…") if len(ct) > 120 else ct,
+            "bytes_on_disk": path.stat().st_size,
+        }
+    return {
+        "encrypted": False,
+        "alg": None,
+        "vault_id": raw.get("vault_id", DEFAULT_VAULT_ID),
+        "filename": path.name,
+        "bytes_on_disk": path.stat().st_size,
+    }
 
 
 def delete_meeting(meeting_id: str) -> bool:
@@ -139,7 +268,8 @@ def save_meeting_audio(meeting: dict[str, Any], content: bytes, ext: str = ".web
     clean_ext = re.sub(r"[^a-zA-Z0-9.]", "", clean_ext)[:8] or ".webm"
     filename = f"{_safe_id(meeting['id'])}{clean_ext}"
     filepath = AUDIO_DIR / filename
-    filepath.write_bytes(content)
+    vid = meeting.get("vault_id") or DEFAULT_VAULT_ID
+    filepath.write_bytes(encrypt_bytes_for_vault(vid, content))
     meeting["audio_file"] = filename
     save_meeting(meeting)
     return filepath
@@ -151,6 +281,14 @@ def get_meeting_audio_path(meeting: dict[str, Any]) -> Path | None:
         return None
     path = AUDIO_DIR / fname
     return path if path.exists() else None
+
+
+def read_meeting_audio_bytes(meeting: dict[str, Any]) -> bytes | None:
+    path = get_meeting_audio_path(meeting)
+    if not path:
+        return None
+    vid = meeting.get("vault_id") or DEFAULT_VAULT_ID
+    return decrypt_bytes_for_vault(vid, path.read_bytes())
 
 
 def rename_speaker_in_meeting(meeting: dict[str, Any], old_name: str, new_name: str) -> int:
@@ -243,18 +381,26 @@ def format_attachments_text(meeting: dict[str, Any]) -> str:
 def build_cross_meeting_memory(
     current_meeting_id: str,
     *,
+    vault_id: str = DEFAULT_VAULT_ID,
     allow_local_only: bool = False,
     max_meetings: int = 6,
 ) -> str:
-    """Resumo enxuto das reuniões anteriores (decisões pendentes e encaminhamentos abertos)."""
+    """Resumo enxuto das reuniões anteriores ISOLADO ESTRITAMENTE ao mesmo Cofre."""
     ensure_dirs()
+    target_vid = (vault_id or DEFAULT_VAULT_ID).strip() or DEFAULT_VAULT_ID
+    if not is_vault_unlocked(target_vid):
+        return ""
+
     entries: list[str] = []
 
     for path in sorted(MEETINGS_DIR.glob("*.json"), reverse=True):
         if len(entries) >= max_meetings:
             break
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if (raw.get("vault_id") or DEFAULT_VAULT_ID) != target_vid:
+                continue
+            data = decrypt_json_payload(raw)
         except Exception:
             continue
 

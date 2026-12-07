@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=13" />
+  <link rel="stylesheet" href="/static/styles.css?v=14" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -29,6 +29,35 @@
         <button class="icon-btn" id="btnNewMeeting" title="Nova reunião">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Seletor de Cofre Corporativo (Isolamento por Setor & AES-256-GCM) -->
+      <div class="vault-bar">
+        <div class="menu-anchor vault-anchor">
+          <button class="vault-picker-btn" id="btnVaultPicker" data-tip="Trocar cofre (setor/sigilo) ou ativar criptografia AES-256">
+            <span class="vault-icon" id="vaultActiveIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="10" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+              </svg>
+            </span>
+            <span class="vault-active-name" id="vaultActiveName">Geral CPA</span>
+            <span class="vault-aes-tag hidden" id="vaultActiveAes">AES-256</span>
+            <svg class="vault-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+          <div class="dropdown dropdown-left vault-dropdown hidden" id="vaultDropdown">
+            <div class="dropdown-label">Cofres Corporativos</div>
+            <div id="vaultDropdownList"></div>
+            <div class="dropdown-sep"></div>
+            <button class="dropdown-item" id="btnOpenVaultManager">Gerenciar / Criar cofre…</button>
+          </div>
+        </div>
+        <button class="icon-btn vault-lock-btn hidden" id="btnLockCurrentVault" data-tip="Trancar cofre agora (remove chave AES-256 da memória)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
           </svg>
         </button>
       </div>
@@ -108,8 +137,21 @@
                 <input type="checkbox" id="chkLocalOnly" />
                 <span>Reunião 100% Local (bloqueia nuvem)</span>
               </label>
+              <div class="dropdown-sep"></div>
+              <div class="dropdown-field">
+                <span>Cofre desta reunião</span>
+                <select id="moveMeetingVaultSelect"></select>
+              </div>
             </div>
           </div>
+
+          <button class="vault-enc-badge hidden" id="btnInspectEncryption" data-tip="Clique para auditar o arquivo criptografado AES-256-GCM em disco">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <span>AES-256</span>
+          </button>
         </div>
 
         <div class="topbar-right">
@@ -643,6 +685,102 @@
     </div>
   </div>
 
+  <!-- Modal Desbloquear Cofre Criptografado -->
+  <div class="modal-backdrop hidden" id="vaultUnlockModal">
+    <form class="modal modal-sm" id="vaultUnlockForm" autocomplete="off">
+      <div class="modal-head">
+        <h3 id="vaultUnlockTitle">Desbloquear Cofre</h3>
+        <button type="button" class="icon-btn" id="btnCloseVaultUnlock" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="meta-subtle" id="vaultUnlockSubtitle">Criptografia AES-256-GCM · PBKDF2-SHA256. A chave permanece apenas na memória RAM enquanto destrancado.</p>
+        <label class="field">
+          <span>Senha do cofre</span>
+          <input type="password" id="vaultUnlockPassword" placeholder="Digite a senha do cofre" required />
+        </label>
+        <div class="login-error hidden" id="vaultUnlockError"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" id="btnCancelVaultUnlock">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnConfirmVaultUnlock">Destrancar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal Gerenciar / Criar Cofres Corporativos -->
+  <div class="modal-backdrop hidden" id="vaultManagerModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Cofres Corporativos & Criptografia</h3>
+        <button class="icon-btn" id="btnCloseVaultManager" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="meta-subtle">
+          Cada cofre isola completamente suas reuniões e a memória da IA. Cofres protegidos usam criptografia real <strong>AES-256-GCM</strong> em disco (atas, transcrições e áudios).
+        </p>
+
+        <div class="vault-manager-list" id="vaultManagerList"></div>
+
+        <div class="cfg-group" style="margin-top: 14px;">
+          <div class="cfg-title">Criar novo cofre</div>
+          <div class="grid-2">
+            <label class="field">
+              <span>Nome do cofre</span>
+              <input type="text" id="newVaultName" placeholder="Ex.: Financeiro, Projeto Sicredi, Pessoal" />
+            </label>
+            <label class="field">
+              <span>Lente padrão da IA</span>
+              <select id="newVaultLens">
+                <option value="solucoes_digitais">Soluções Digitais</option>
+                <option value="qualidade_processos">Qualidade & Processos</option>
+                <option value="executiva">Executiva & Diretoria</option>
+                <option value="comercial">Comercial & Clientes</option>
+                <option value="geral">Geral</option>
+              </select>
+            </label>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="newVaultEncrypted" />
+            <span>Proteger com senha e criptografia AES-256-GCM em disco</span>
+          </label>
+          <label class="field hidden" id="newVaultPwdWrap">
+            <span>Senha do novo cofre (mínimo 4 caracteres)</span>
+            <input type="password" id="newVaultPassword" placeholder="Escolha a senha deste cofre" />
+          </label>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary" id="btnCreateVault">Criar cofre</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Auditoria de Criptografia em Disco (AES-256-GCM) -->
+  <div class="modal-backdrop hidden" id="diskAuditModal">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>Auditoria de Criptografia em Disco</h3>
+        <button class="icon-btn" id="btnCloseDiskAudit" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body" id="diskAuditBody"></div>
+    </div>
+  </div>
+
   <!-- Tela de Login Corporativa (ativa apenas quando AURA_ACCESS_PASSWORD estiver definida) -->
   <div class="login-overlay hidden" id="loginOverlay">
     <form class="login-card" id="loginForm" autocomplete="off">
@@ -665,6 +803,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>

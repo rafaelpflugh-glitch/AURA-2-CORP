@@ -287,7 +287,11 @@ def _attach_resolution_ids(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _prepare_extra_context(meeting: dict[str, Any], cfg: AppConfig, shield: PrivacyShield, token_map: dict[str, str]) -> str:
     parts: list[str] = []
     allow_local = cfg.ai_provider == "openai_compat"
-    memory = build_cross_meeting_memory(meeting.get("id", ""), allow_local_only=allow_local)
+    memory = build_cross_meeting_memory(
+        meeting.get("id", ""),
+        vault_id=meeting.get("vault_id", "geral"),
+        allow_local_only=allow_local,
+    )
     if memory:
         safe_mem, _ = shield.redact(memory, token_map)
         parts.append(f"MEMÓRIA DE REUNIÕES ANTERIORES (pendências e decisões recentes):\n{safe_mem}")

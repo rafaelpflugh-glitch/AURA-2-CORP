@@ -206,10 +206,14 @@ def move_to_processed(root_path: str, file_path: Path) -> Path:
     return dest
 
 
-def save_minutes_to_sharepoint(root_path: str, meeting: dict[str, Any]) -> Path:
+def save_minutes_to_sharepoint(root_path: str, meeting: dict[str, Any], vault_label: str = "") -> Path:
     ensure_sharepoint_structure(root_path)
     month_folder = datetime.now().strftime("%Y-%m")
-    target_dir = Path(root_path).expanduser() / SUBFOLDERS["minutes"] / month_folder
+    base_dir = Path(root_path).expanduser() / SUBFOLDERS["minutes"]
+    if vault_label and vault_label.lower() not in {"geral", "geral cpa"}:
+        target_dir = base_dir / _safe_filename(vault_label, 32) / month_folder
+    else:
+        target_dir = base_dir / month_folder
     target_dir.mkdir(parents=True, exist_ok=True)
 
     date_str = datetime.now().strftime("%Y-%m-%d_%H%M")

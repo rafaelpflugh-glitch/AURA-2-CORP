@@ -67,8 +67,22 @@ from services.sharepoint_hub import (
     save_minutes_to_sharepoint,
     scan_sharepoint,
 )
+from services.vaults import (
+    DEFAULT_VAULT_ID,
+    VaultLockedError,
+    create_vault,
+    delete_vault,
+    enable_vault_encryption,
+    get_vault,
+    is_vault_encrypted,
+    list_vaults,
+    lock_all_vaults,
+    lock_vault,
+    unlock_vault,
+)
 from storage import (
     add_meeting_attachment,
+    count_meetings_by_vault,
     create_agenda_item,
     create_meeting,
     delete_agenda_item,
@@ -78,9 +92,13 @@ from storage import (
     export_minutes_markdown,
     get_agenda_item,
     get_meeting_audio_path,
+    get_meeting_disk_preview,
     list_agenda,
     list_meetings,
     load_meeting,
+    move_meeting_to_vault,
+    read_meeting_audio_bytes,
+    reencrypt_vault_meetings,
     rename_speaker_in_meeting,
     save_meeting,
     save_meeting_audio,
@@ -145,6 +163,14 @@ async def auth_and_cache_middleware(request: Request, call_next):
     return response
 
 
+@app.exception_handler(VaultLockedError)
+async def vault_locked_handler(request: Request, exc: VaultLockedError) -> JSONResponse:
+    return JSONResponse(
+        status_code=423,
+        content={"detail": str(exc), "vault_locked": True, "vault_id": exc.vault_id},
+    )
+
+
 # ─── Schemas ─────────────────────────────────────────────────────────────────
 
 class CreateMeetingRequest(BaseModel):
@@ -153,6 +179,7 @@ class CreateMeetingRequest(BaseModel):
     participants: str = ""
     lens: str | None = None
     local_only: bool = False
+    vault_id: str = DEFAULT_VAULT_ID
 
 
 class UpdateMeetingRequest(BaseModel):
@@ -161,6 +188,19 @@ class UpdateMeetingRequest(BaseModel):
     participants: str | None = None
     lens: str | None = None
     local_only: bool | None = None
+    vault_id: str | None = None
+
+
+class CreateVaultRequest(BaseModel):
+    name: str
+    description: str = ""
+    default_lens: str = "solucoes_digitais"
+    encrypted: bool = False
+    password: str = ""
+
+
+class VaultPasswordRequest(BaseModel):
+    password: str
 
 
 class TranscriptSegmentRequest(BaseModel):
@@ -346,6 +386,7 @@ async def api_auth_login(req: LoginRequest, request: Request, response: Response
 
 @app.post("/api/auth/logout")
 async def api_auth_logout(response: Response) -> dict[str, Any]:
+    lock_all_vaults()
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     return {"authenticated": False, "auth_enabled": is_auth_enabled()}
 
@@ -473,22 +514,103 @@ async def api_list_models() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Não foi possível listar modelos: {exc}") from exc
 
 
+# ─── Cofres Corporativos (Isolamento por Setor & Criptografia AES-256-GCM) ───
+
+@app.get("/api/vaults")
+async def api_list_vaults() -> list[dict[str, Any]]:
+    counts = count_meetings_by_vault()
+    items = list_vaults()
+    for v in items:
+        v["meeting_count"] = counts.get(v["id"], 0)
+    return items
+
+
+@app.post("/api/vaults")
+async def api_create_vault(req: CreateVaultRequest) -> dict[str, Any]:
+    try:
+        vault = create_vault(
+            req.name,
+            description=req.description,
+            default_lens=req.default_lens,
+            encrypted=req.encrypted,
+            password=req.password,
+        )
+        vault["meeting_count"] = 0
+        return vault
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vaults/{vault_id}/encrypt")
+async def api_encrypt_vault(vault_id: str, req: VaultPasswordRequest) -> dict[str, Any]:
+    try:
+        vault = enable_vault_encryption(vault_id, req.password)
+        migrated = reencrypt_vault_meetings(vault_id)
+        vault["meeting_count"] = count_meetings_by_vault().get(vault_id, 0)
+        return {"vault": vault, "encrypted_meetings": migrated}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/vaults/{vault_id}/unlock")
+async def api_unlock_vault(vault_id: str, req: VaultPasswordRequest) -> dict[str, Any]:
+    try:
+        vault = unlock_vault(vault_id, req.password)
+        vault["meeting_count"] = count_meetings_by_vault().get(vault_id, 0)
+        return {"vault": vault}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.post("/api/vaults/{vault_id}/lock")
+async def api_lock_vault(vault_id: str) -> dict[str, Any]:
+    try:
+        vault = lock_vault(vault_id)
+        vault["meeting_count"] = count_meetings_by_vault().get(vault_id, 0)
+        return {"vault": vault}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/vaults/{vault_id}")
+async def api_delete_vault(vault_id: str) -> dict[str, Any]:
+    counts = count_meetings_by_vault()
+    if counts.get(vault_id, 0) > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Mova ou exclua as reuniões deste cofre antes de removê-lo.",
+        )
+    try:
+        if not delete_vault(vault_id):
+            raise HTTPException(status_code=404, detail="Cofre não encontrado.")
+        return {"deleted": True, "id": vault_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ─── Reuniões (CRUD + Tratamento Pós-Reunião) ────────────────────────────────
 
 @app.get("/api/meetings")
-async def api_list_meetings() -> list[dict[str, Any]]:
-    return list_meetings()
+async def api_list_meetings(vault_id: str | None = None) -> list[dict[str, Any]]:
+    return list_meetings(vault_id=vault_id)
 
 
 @app.post("/api/meetings")
 async def api_create_meeting(req: CreateMeetingRequest) -> dict[str, Any]:
     cfg = load_config()
+    vault = get_vault(req.vault_id)
+    default_lens = (vault or {}).get("default_lens") or cfg.default_lens
     return create_meeting(
         title=req.title,
         mode=req.mode,
         participants=req.participants,
-        lens=req.lens or cfg.default_lens,
+        lens=req.lens or default_lens,
         local_only=req.local_only,
+        vault_id=req.vault_id or DEFAULT_VAULT_ID,
     )
 
 
@@ -498,7 +620,16 @@ async def api_get_meeting(meeting_id: str) -> dict[str, Any]:
     if not meeting:
         raise HTTPException(status_code=404, detail="Reunião não encontrada.")
     meeting["has_audio"] = get_meeting_audio_path(meeting) is not None
+    meeting["encrypted"] = is_vault_encrypted(meeting.get("vault_id", DEFAULT_VAULT_ID))
     return meeting
+
+
+@app.get("/api/meetings/{meeting_id}/disk-preview")
+async def api_meeting_disk_preview(meeting_id: str) -> dict[str, Any]:
+    try:
+        return get_meeting_disk_preview(meeting_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.patch("/api/meetings/{meeting_id}")
@@ -516,6 +647,11 @@ async def api_update_meeting(meeting_id: str, req: UpdateMeetingRequest) -> dict
         meeting["lens"] = req.lens
     if req.local_only is not None:
         meeting["local_only"] = bool(req.local_only)
+    if req.vault_id is not None and req.vault_id != meeting.get("vault_id", DEFAULT_VAULT_ID):
+        try:
+            return move_meeting_to_vault(meeting, req.vault_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     return save_meeting(meeting)
 
 
@@ -742,10 +878,12 @@ async def api_generate_minutes(meeting_id: str, req: AnalyzeRequest | None = Non
     meeting["final_minutes"] = minutes
     save_meeting(meeting)
 
-    # Auto-salva a Ata organizada no SharePoint se configurado
-    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+    # Auto-salva a Ata organizada no SharePoint (somente em cofres abertos; cofres criptografados não vazam para pasta comum)
+    vid = meeting.get("vault_id", DEFAULT_VAULT_ID)
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save and not is_vault_encrypted(vid):
         try:
-            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting)
+            v_info = get_vault(vid) or {}
+            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting, vault_label=v_info.get("name", ""))
             minutes["sharepoint_path"] = str(sp_path)
         except Exception:
             pass
@@ -757,16 +895,18 @@ async def api_edit_minutes(meeting_id: str, req: MinutesEditRequest) -> dict[str
     meeting = load_meeting(meeting_id)
     if not meeting:
         raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
     minutes = meeting.get("final_minutes") or {}
     minutes["markdown"] = req.markdown
     minutes["edited_at"] = datetime.now().isoformat(timespec="seconds")
     meeting["final_minutes"] = minutes
     save_meeting(meeting)
 
-    # Auto-salva a Ata organizada no SharePoint se configurado
-    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+    vid = meeting.get("vault_id", DEFAULT_VAULT_ID)
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save and not is_vault_encrypted(vid):
         try:
-            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting)
+            v_info = get_vault(vid) or {}
+            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting, vault_label=v_info.get("name", ""))
             minutes["sharepoint_path"] = str(sp_path)
         except Exception:
             pass
@@ -808,8 +948,8 @@ async def api_reprocess_meeting(meeting_id: str, req: ReprocessRequest) -> dict[
     cfg = load_config()
 
     if req.retranscribe_audio:
-        audio_path = get_meeting_audio_path(meeting)
-        if not audio_path:
+        audio_bytes = read_meeting_audio_bytes(meeting)
+        if not audio_bytes:
             raise HTTPException(status_code=400, detail="Nenhum áudio gravado salvo para esta reunião.")
         if not cfg.gemini_api_key:
             raise HTTPException(status_code=400, detail="Configure a Gemini API Key para retranscrever o áudio.")
@@ -819,7 +959,17 @@ async def api_reprocess_meeting(meeting_id: str, req: ReprocessRequest) -> dict[
             deep_model=cfg.gemini_deep_model,
             transcribe_model=cfg.gemini_transcribe_model,
         )
-        raw_text = await gemini.transcribe_audio_file(str(audio_path), mime_type="audio/webm")
+        suffix = Path(meeting.get("audio_file") or "audio.webm").suffix or ".webm"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+        try:
+            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type="audio/webm")
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         meeting["transcript"] = []
         for speaker, text in _parse_transcript_lines(raw_text):
             _append_segment(meeting, text=text, speaker=speaker, source="reprocess")
@@ -944,7 +1094,8 @@ async def api_generate_deliverable(meeting_id: str, req: DeliverableRequest) -> 
 
     meeting.setdefault("deliverables", {})[req.kind] = result
     save_meeting(meeting)
-    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+    vid = meeting.get("vault_id", DEFAULT_VAULT_ID)
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save and not is_vault_encrypted(vid):
         try:
             save_deliverable_to_sharepoint(cfg.sharepoint_folder, meeting, req.kind)
         except Exception:

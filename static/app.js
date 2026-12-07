@@ -16,6 +16,9 @@ const RESOLUTION_CYCLE = {
 
 const state = {
   meetings: [],
+  vaults: [],
+  activeVaultId: "geral",
+  pendingUnlockVaultId: null,
   agenda: [],
   sharepoint: null,
   clips: [],
@@ -201,6 +204,7 @@ async function bootAppData() {
   if (state.booted) return;
   state.booted = true;
   await loadAppConfig();
+  await refreshVaults();
   await Promise.all([refreshMeetingsList(), refreshAgenda(), refreshSharePoint()]);
 
   if (state.meetings.length > 0) {
@@ -338,12 +342,279 @@ async function loadAppConfig() {
   $("providerLabel").textContent = labels[state.config.ai_provider] || state.config.ai_provider;
 }
 
+// ─── Cofres Corporativos (Isolamento por Setor & AES-256-GCM) ────────────────
+
+function getActiveVault() {
+  return state.vaults.find((v) => v.id === state.activeVaultId) || state.vaults[0] || { id: "geral", name: "Geral CPA", encrypted: false, locked: false };
+}
+
+function vaultLockIconSvg(locked, encrypted) {
+  if (locked) {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+  }
+  if (encrypted) {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
+}
+
+async function refreshVaults() {
+  state.vaults = await api("/api/vaults");
+  if (!state.vaults.some((v) => v.id === state.activeVaultId)) {
+    state.activeVaultId = "geral";
+  }
+  const active = getActiveVault();
+  if (active.locked) {
+    state.activeVaultId = "geral";
+  }
+  renderVaultSelector();
+  renderMoveVaultSelect();
+}
+
+function renderVaultSelector() {
+  const active = getActiveVault();
+  const picker = $("btnVaultPicker");
+  if (picker) {
+    picker.classList.toggle("encrypted", Boolean(active.encrypted));
+  }
+  if ($("vaultActiveName")) $("vaultActiveName").textContent = active.name;
+  if ($("vaultActiveIcon")) $("vaultActiveIcon").innerHTML = vaultLockIconSvg(active.locked, active.encrypted);
+  if ($("vaultActiveAes")) $("vaultActiveAes").classList.toggle("hidden", !active.encrypted);
+  if ($("btnLockCurrentVault")) $("btnLockCurrentVault").classList.toggle("hidden", !(active.encrypted && !active.locked));
+
+  const listEl = $("vaultDropdownList");
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  for (const v of state.vaults) {
+    const btn = document.createElement("button");
+    btn.className =
+      "dropdown-item vault-opt" +
+      (v.id === state.activeVaultId ? " active" : "") +
+      (v.encrypted ? " is-encrypted" : "") +
+      (v.locked ? " is-locked" : "");
+    const statusLabel = v.locked ? "Trancado" : v.encrypted ? `AES · ${v.meeting_count}` : `${v.meeting_count}`;
+    btn.innerHTML = `
+      <span class="vault-opt-left">
+        ${vaultLockIconSvg(v.locked, v.encrypted)}
+        <span class="vault-opt-name">${escapeHtml(v.name)}</span>
+      </span>
+      <span class="vault-opt-meta">${statusLabel}</span>
+    `;
+    btn.addEventListener("click", () => {
+      $("vaultDropdown").classList.add("hidden");
+      selectVault(v.id);
+    });
+    listEl.appendChild(btn);
+  }
+}
+
+function renderMoveVaultSelect() {
+  const sel = $("moveMeetingVaultSelect");
+  if (!sel) return;
+  const currentVid = state.currentMeeting?.vault_id || state.activeVaultId || "geral";
+  sel.innerHTML = state.vaults
+    .filter((v) => !v.locked)
+    .map((v) => `<option value="${escapeHtml(v.id)}" ${v.id === currentVid ? "selected" : ""}>${escapeHtml(v.name)}${v.encrypted ? " (AES-256)" : ""}</option>`)
+    .join("");
+}
+
+async function selectVault(vaultId) {
+  const v = state.vaults.find((x) => x.id === vaultId);
+  if (!v) return;
+  if (v.locked) {
+    openVaultUnlockModal(v);
+    return;
+  }
+  state.activeVaultId = v.id;
+  renderVaultSelector();
+  await refreshMeetingsList();
+  if (state.meetings.length > 0) {
+    await selectMeeting(state.meetings[0].id);
+  } else {
+    state.currentMeeting = null;
+    await createNewMeeting();
+  }
+  toast(`Cofre ativo: ${v.name}${v.encrypted ? " (AES-256-GCM)" : ""}`, "info");
+}
+
+function openVaultUnlockModal(vault) {
+  state.pendingUnlockVaultId = vault.id;
+  $("vaultUnlockTitle").textContent = `Desbloquear "${vault.name}"`;
+  $("vaultUnlockPassword").value = "";
+  $("vaultUnlockError").classList.add("hidden");
+  $("vaultUnlockModal").classList.remove("hidden");
+  setTimeout(() => $("vaultUnlockPassword")?.focus(), 50);
+}
+
+async function lockCurrentVault() {
+  const active = getActiveVault();
+  if (!active || !active.encrypted) return;
+  await api(`/api/vaults/${active.id}/lock`, { method: "POST" });
+  state.activeVaultId = "geral";
+  await refreshVaults();
+  await refreshMeetingsList();
+  if (state.meetings.length > 0) {
+    await selectMeeting(state.meetings[0].id);
+  } else {
+    await createNewMeeting();
+  }
+  toast(`Cofre "${active.name}" trancado. Chave AES-256 removida da memória.`, "success");
+}
+
+async function openVaultManagerModal() {
+  await refreshVaults();
+  renderVaultManagerList();
+  $("newVaultName").value = "";
+  $("newVaultPassword").value = "";
+  $("newVaultEncrypted").checked = false;
+  $("newVaultPwdWrap").classList.add("hidden");
+  $("vaultManagerModal").classList.remove("hidden");
+}
+
+function renderVaultManagerList() {
+  const box = $("vaultManagerList");
+  if (!box) return;
+  box.innerHTML = "";
+
+  for (const v of state.vaults) {
+    const row = document.createElement("div");
+    row.className = "vault-row";
+    const pill = v.locked
+      ? `<span class="vault-pill locked">AES-256 · Trancado</span>`
+      : v.encrypted
+      ? `<span class="vault-pill enc">AES-256 · Destrancado</span>`
+      : `<span class="vault-pill">Aberto</span>`;
+
+    row.innerHTML = `
+      <div class="vault-row-info">
+        <div class="vault-row-title">${escapeHtml(v.name)} ${pill}</div>
+        <div class="vault-row-desc">${escapeHtml(v.description || "Cofre isolado")} · ${v.meeting_count} reunião(ões)</div>
+      </div>
+      <div class="vault-row-actions"></div>
+    `;
+    const actions = row.querySelector(".vault-row-actions");
+
+    if (!v.encrypted && !v.system) {
+      const btnEnc = document.createElement("button");
+      btnEnc.className = "btn btn-subtle";
+      btnEnc.textContent = "Ativar AES-256";
+      btnEnc.addEventListener("click", async () => {
+        const pwd = prompt(`Defina uma senha (mín. 4 caracteres) para criptografar o cofre "${v.name}" com AES-256-GCM:`);
+        if (!pwd) return;
+        try {
+          const res = await api(`/api/vaults/${v.id}/encrypt`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: pwd }),
+          });
+          await refreshVaults();
+          renderVaultManagerList();
+          if (state.currentMeeting?.vault_id === v.id) {
+            state.currentMeeting.encrypted = true;
+            renderLensChip();
+          }
+          toast(`Cofre "${v.name}" criptografado (AES-256-GCM)! ${res.encrypted_meetings} reunião(ões) protegida(s).`, "success");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      actions.appendChild(btnEnc);
+    }
+
+    if (v.encrypted && !v.locked) {
+      const btnLock = document.createElement("button");
+      btnLock.className = "btn btn-subtle";
+      btnLock.textContent = "Trancar";
+      btnLock.addEventListener("click", async () => {
+        await api(`/api/vaults/${v.id}/lock`, { method: "POST" });
+        if (state.activeVaultId === v.id) {
+          state.activeVaultId = "geral";
+          await refreshVaults();
+          await refreshMeetingsList();
+          if (state.meetings.length) await selectMeeting(state.meetings[0].id);
+        } else {
+          await refreshVaults();
+        }
+        renderVaultManagerList();
+        toast(`Cofre "${v.name}" trancado.`, "info");
+      });
+      actions.appendChild(btnLock);
+    }
+
+    if (v.locked) {
+      const btnUnl = document.createElement("button");
+      btnUnl.className = "btn btn-primary";
+      btnUnl.textContent = "Destrancar";
+      btnUnl.addEventListener("click", () => {
+        $("vaultManagerModal").classList.add("hidden");
+        openVaultUnlockModal(v);
+      });
+      actions.appendChild(btnUnl);
+    }
+
+    if (!v.system && v.meeting_count === 0) {
+      const btnDel = document.createElement("button");
+      btnDel.className = "btn btn-subtle";
+      btnDel.textContent = "Excluir";
+      btnDel.addEventListener("click", async () => {
+        if (!confirm(`Remover o cofre "${v.name}"?`)) return;
+        try {
+          await api(`/api/vaults/${v.id}`, { method: "DELETE" });
+          if (state.activeVaultId === v.id) state.activeVaultId = "geral";
+          await refreshVaults();
+          renderVaultManagerList();
+          await refreshMeetingsList();
+          toast(`Cofre "${v.name}" removido.`, "info");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      actions.appendChild(btnDel);
+    }
+
+    box.appendChild(row);
+  }
+}
+
+async function inspectCurrentMeetingEncryption() {
+  if (!state.currentMeeting) return;
+  try {
+    const info = await api(`/api/meetings/${state.currentMeeting.id}/disk-preview`);
+    const body = $("diskAuditBody");
+    if (info.encrypted) {
+      body.innerHTML = `
+        <p class="meta-subtle">Este registro está gravado no servidor com <strong>${escapeHtml(info.alg)}</strong> (chave derivada por PBKDF2-HMAC-SHA256 com 200.000 iterações). Quem abrir o arquivo no disco vê apenas texto cifrado:</p>
+        <div class="disk-audit-code">
+          <div><strong>Arquivo:</strong> data/meetings/${escapeHtml(info.filename)} (${info.bytes_on_disk} bytes)</div>
+          <div><strong>Algoritmo:</strong> ${escapeHtml(info.alg)}</div>
+          <div><strong>Nonce (96-bit):</strong> ${escapeHtml(info.nonce_preview)}</div>
+          <div><strong>Ciphertext:</strong> ${escapeHtml(info.ciphertext_preview)}</div>
+        </div>
+      `;
+    } else {
+      body.innerHTML = `<p class="meta-subtle">Esta reunião está em um cofre aberto (${escapeHtml(info.filename)}). Mova para um cofre protegido ou ative AES-256 em Gerenciar Cofres.</p>`;
+    }
+    $("diskAuditModal").classList.remove("hidden");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
 // ─── Reuniões ────────────────────────────────────────────────────────────────
 
 async function refreshMeetingsList() {
-  state.meetings = await api("/api/meetings");
+  const vid = state.activeVaultId || "geral";
+  state.meetings = await api(`/api/meetings?vault_id=${encodeURIComponent(vid)}`);
   const container = $("meetingList");
   container.innerHTML = "";
+
+  if (!state.meetings.length) {
+    const empty = document.createElement("div");
+    empty.className = "meeting-empty-vault";
+    empty.innerHTML = `<span>Nenhuma reunião neste cofre.</span>`;
+    container.appendChild(empty);
+    return;
+  }
 
   for (const m of state.meetings) {
     const item = document.createElement("div");
@@ -351,7 +622,7 @@ async function refreshMeetingsList() {
     const dateLabel = (m.created_at || "").slice(0, 10).split("-").reverse().join("/");
     item.innerHTML = `
       <div class="meeting-item-title">${escapeHtml(m.title)}</div>
-      <div class="meeting-item-meta">${dateLabel || "Hoje"}${m.has_minutes ? " · Ata" : ""}${m.local_only ? " · Local" : ""}</div>
+      <div class="meeting-item-meta">${dateLabel || "Hoje"}${m.has_minutes ? " · Ata" : ""}${m.encrypted ? " · AES-256" : ""}${m.local_only ? " · Local" : ""}</div>
       <button class="meeting-delete-btn" title="Excluir">✕</button>
     `;
     item.addEventListener("click", (e) => {
@@ -363,6 +634,7 @@ async function refreshMeetingsList() {
       if (!confirm(`Excluir "${m.title}"?`)) return;
       await api(`/api/meetings/${m.id}`, { method: "DELETE" });
       if (state.currentMeeting?.id === m.id) state.currentMeeting = null;
+      await refreshVaults();
       await refreshMeetingsList();
       if (!state.currentMeeting) {
         if (state.meetings.length) await selectMeeting(state.meetings[0].id);
@@ -375,14 +647,22 @@ async function refreshMeetingsList() {
 
 async function createNewMeeting(title = "") {
   if (state.isListening) stopListening();
+  const activeVault = getActiveVault();
   const created = await api("/api/meetings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, mode: "presencial", participants: "" }),
+    body: JSON.stringify({
+      title,
+      mode: "presencial",
+      participants: "",
+      vault_id: activeVault.id,
+      lens: activeVault.default_lens || undefined,
+    }),
   });
   state.currentMeeting = created;
   state.segmentsAtLastAnalysis = 0;
   if (state.activeView !== "meetings") switchMainView("meetings");
+  await refreshVaults();
   await refreshMeetingsList();
   renderCurrentMeeting();
 }
@@ -421,6 +701,10 @@ function renderLensChip() {
   $("lensMenu").querySelectorAll("[data-lens]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.lens === lens);
   });
+  const activeV = state.vaults.find((v) => v.id === (m.vault_id || state.activeVaultId));
+  const isEnc = Boolean(m.encrypted || activeV?.encrypted);
+  $("btnInspectEncryption")?.classList.toggle("hidden", !isEnc);
+  renderMoveVaultSelect();
 }
 
 function renderCurrentMeeting() {
@@ -2581,6 +2865,93 @@ function bindEvents() {
     if (file) sendClipImage(file);
     e.target.value = "";
   });
+
+  // Cofres Corporativos (Dropdown, Desbloquear, Gerenciar, Mover, Auditoria AES-256)
+  $("btnVaultPicker")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("vaultDropdown")?.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (e) => {
+    const dd = $("vaultDropdown");
+    if (dd && !dd.classList.contains("hidden") && !e.target.closest(".vault-anchor")) {
+      dd.classList.add("hidden");
+    }
+  });
+  $("btnLockCurrentVault")?.addEventListener("click", lockCurrentVault);
+  $("btnOpenVaultManager")?.addEventListener("click", () => {
+    $("vaultDropdown")?.classList.add("hidden");
+    openVaultManagerModal();
+  });
+  $("btnCloseVaultManager")?.addEventListener("click", () => $("vaultManagerModal")?.classList.add("hidden"));
+  $("newVaultEncrypted")?.addEventListener("change", (e) => {
+    $("newVaultPwdWrap")?.classList.toggle("hidden", !e.target.checked);
+  });
+  $("btnCreateVault")?.addEventListener("click", async () => {
+    const name = ($("newVaultName")?.value || "").trim();
+    const default_lens = $("newVaultLens")?.value || "solucoes_digitais";
+    const encrypted = Boolean($("newVaultEncrypted")?.checked);
+    const password = ($("newVaultPassword")?.value || "").trim();
+    if (!name) {
+      toast("Informe o nome do cofre.", "error");
+      return;
+    }
+    try {
+      const created = await api("/api/vaults", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, default_lens, encrypted, password }),
+      });
+      await refreshVaults();
+      renderVaultManagerList();
+      $("newVaultName").value = "";
+      $("newVaultPassword").value = "";
+      $("newVaultEncrypted").checked = false;
+      $("newVaultPwdWrap").classList.add("hidden");
+      toast(`Cofre "${created.name}" criado${created.encrypted ? " com AES-256-GCM" : ""}!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("btnCloseVaultUnlock")?.addEventListener("click", () => $("vaultUnlockModal")?.classList.add("hidden"));
+  $("btnCancelVaultUnlock")?.addEventListener("click", () => $("vaultUnlockModal")?.classList.add("hidden"));
+  $("vaultUnlockForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const vid = state.pendingUnlockVaultId;
+    const pwd = ($("vaultUnlockPassword")?.value || "").trim();
+    if (!vid || !pwd) return;
+    try {
+      await api(`/api/vaults/${vid}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd }),
+      });
+      $("vaultUnlockModal").classList.add("hidden");
+      await refreshVaults();
+      await selectVault(vid);
+    } catch (err) {
+      $("vaultUnlockError").textContent = err.message || "Senha incorreta.";
+      $("vaultUnlockError").classList.remove("hidden");
+    }
+  });
+
+  $("moveMeetingVaultSelect")?.addEventListener("change", async (e) => {
+    const targetVid = e.target.value;
+    if (!state.currentMeeting || !targetVid) return;
+    try {
+      await patchCurrentMeeting({ vault_id: targetVid });
+      state.activeVaultId = targetVid;
+      await refreshVaults();
+      await refreshMeetingsList();
+      const targetV = state.vaults.find((v) => v.id === targetVid);
+      toast(`Reunião movida para "${targetV?.name || targetVid}"${targetV?.encrypted ? " e criptografada em AES-256-GCM" : ""}.`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("btnInspectEncryption")?.addEventListener("click", inspectCurrentMeetingEncryption);
+  $("btnCloseDiskAudit")?.addEventListener("click", () => $("diskAuditModal")?.classList.add("hidden"));
 
   // PWA Install & Logout
   $("btnInstallPwa")?.addEventListener("click", async () => {

@@ -1381,6 +1381,277 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 .flow-node.flow-active { border-color: rgba(31, 123, 196, 0.45); background: rgba(31, 123, 196, 0.1); color: #cbe5fa; }
 .flow-arrow { color: var(--text-3); font-size: 12px; flex-shrink: 0; }
 
+/* Cofres Corporativos & Criptografia AES-256-GCM */
+.vault-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.vault-anchor {
+  flex: 1;
+  min-width: 0;
+}
+
+.vault-picker-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  text-align: left;
+}
+
+.vault-picker-btn:hover {
+  border-color: rgba(31, 123, 196, 0.45);
+  background: rgba(31, 123, 196, 0.08);
+}
+
+.vault-picker-btn.encrypted {
+  border-color: rgba(31, 123, 196, 0.35);
+}
+
+.vault-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.vault-picker-btn.encrypted .vault-icon {
+  color: #60a5fa;
+}
+
+.vault-icon svg,
+.vault-caret {
+  width: 14px;
+  height: 14px;
+}
+
+.vault-active-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-aes-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(31, 123, 196, 0.18);
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.vault-caret {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.vault-lock-btn {
+  flex-shrink: 0;
+  color: #93c5fd;
+}
+
+.vault-dropdown {
+  width: 248px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.vault-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.vault-opt-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.vault-opt-left svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.vault-opt.is-encrypted .vault-opt-left svg {
+  color: #60a5fa;
+}
+
+.vault-opt.is-locked .vault-opt-left svg {
+  color: #f59e0b;
+}
+
+.vault-opt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-opt-meta {
+  font-size: 11px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.dropdown-field {
+  padding: 6px 10px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dropdown-field span {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.dropdown-field select {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.vault-enc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(31, 123, 196, 0.38);
+  background: rgba(31, 123, 196, 0.12);
+  color: #93c5fd;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.vault-enc-badge:hover {
+  background: rgba(31, 123, 196, 0.22);
+}
+
+.vault-enc-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.vault-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.vault-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.vault-row-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.vault-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vault-row-desc {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.vault-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vault-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.vault-pill.enc {
+  border-color: rgba(31, 123, 196, 0.4);
+  background: rgba(31, 123, 196, 0.14);
+  color: #93c5fd;
+}
+
+.vault-pill.locked {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+.disk-audit-code {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  color: #93c5fd;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.meeting-empty-vault {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Tela de Login Corporativa (opcional via AURA_ACCESS_PASSWORD) */
 .login-overlay {
   position: fixed;
