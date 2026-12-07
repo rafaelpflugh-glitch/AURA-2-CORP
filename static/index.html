@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AURA Corporativo · CPA</title>
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -96,6 +96,7 @@
           <div class="topbar-meeting-actions" id="topbarMeetingActions">
           <span class="status-chip" id="statusChip" title="Escudo LGPD ativo">
             <span class="status-dot" id="statusDot"></span>
+            <span class="eq-bars hidden" id="eqBars"><i></i><i></i><i></i><i></i></span>
             <span id="statusText">Pronto</span>
           </span>
 
@@ -136,8 +137,14 @@
             <input type="file" id="audioUploadInput" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm" hidden />
           </div>
 
-          <button class="btn btn-subtle" id="btnAnalyzeNow" data-tip="Organiza resumo, tópicos, resoluções e possibilidades agora">Analisar</button>
-          <button class="btn btn-subtle" id="btnGenerateMinutes" data-tip="Gera a Ata Executiva completa pronta para diretoria ou PDF">Gerar Ata</button>
+          <button class="btn btn-subtle" id="btnAnalyzeNow" data-tip="Organiza resumo, tópicos, resoluções e possibilidades agora">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+            <span>Analisar</span>
+          </button>
+          <button class="btn btn-brand" id="btnGenerateMinutes" data-tip="Gera a Ata Executiva completa pronta para diretoria ou PDF">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Gerar Ata</span>
+          </button>
           </div>
 
           <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
@@ -328,6 +335,9 @@
             </label>
           </div>
         </div>
+
+        <!-- Fluxo Visual do SharePoint (Pipeline vivo) -->
+        <div class="sp-flow-bar" id="spFlowBar"></div>
 
         <!-- Ponte Rápida Celular ↔ PC (Texto & Imagem direto pro Ctrl + V) -->
         <div class="clip-bridge">
@@ -613,6 +623,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

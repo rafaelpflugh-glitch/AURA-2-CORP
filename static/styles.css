@@ -1,17 +1,18 @@
 :root {
-  --bg: #0e1014;
-  --surface: #14171d;
-  --surface-2: #1a1e26;
-  --surface-hover: #202530;
+  --bg: #0c0f14;
+  --surface: #12161e;
+  --surface-2: #181d27;
+  --surface-hover: #1f2633;
   --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #eceff4;
-  --text-2: #a0aab8;
-  --text-3: #6c7686;
-  --brand: #1d74b8;
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --text: #eef2f7;
+  --text-2: #a3aec0;
+  --text-3: #6c7789;
+  --brand: #1f7bc4;
+  --brand-glow: rgba(31, 123, 196, 0.22);
   --rec: #e05252;
-  --ok: #3fb984;
-  --warn: #d8a648;
+  --ok: #38b882;
+  --warn: #dda846;
   --radius: 10px;
   --font: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
 }
@@ -21,7 +22,7 @@
 html, body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
+  background: radial-gradient(900px 420px at 78% -10%, rgba(31, 123, 196, 0.09), transparent 65%), var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: 13.5px;
@@ -268,6 +269,31 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 .btn-primary.recording { background: var(--rec); color: #ffffff; }
 .btn-subtle { background: var(--surface-2); border-color: var(--border); color: var(--text); }
 .btn-subtle:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+.btn-brand {
+  background: rgba(31, 123, 196, 0.18);
+  border-color: rgba(31, 123, 196, 0.42);
+  color: #cfe8fc;
+}
+.btn-brand:hover:not(:disabled) { background: rgba(31, 123, 196, 0.3); border-color: rgba(31, 123, 196, 0.65); }
+.btn-ico { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.9; }
+
+/* Equalizador animado durante a escuta */
+.eq-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.eq-bars i {
+  display: block;
+  width: 2.5px;
+  background: var(--rec);
+  border-radius: 2px;
+  animation: eqWave 0.9s ease-in-out infinite;
+}
+.eq-bars i:nth-child(1) { height: 5px; animation-delay: 0s; }
+.eq-bars i:nth-child(2) { height: 11px; animation-delay: 0.18s; }
+.eq-bars i:nth-child(3) { height: 7px; animation-delay: 0.35s; }
+.eq-bars i:nth-child(4) { height: 10px; animation-delay: 0.52s; }
+@keyframes eqWave {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
 
 .btn-link {
   background: none;
@@ -385,7 +411,7 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 }
 
 .tab:hover { color: var(--text-2); }
-.tab.active { color: var(--text); border-bottom-color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--brand); }
 
 .tab-count {
   font-size: 11px;
@@ -1246,9 +1272,114 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   }
   .mobile-nav-btn.active {
     color: var(--text);
-    border-top: 2px solid var(--text);
+    border-top: 2px solid var(--brand);
   }
 }
+
+/* Melhorias Visuais Sóbrias: KPIs, Barras de Impacto, Fluxo Visual & Estados Vazios */
+.empty-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 14px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(31, 123, 196, 0.14), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(31, 123, 196, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #79bde9;
+}
+.empty-icon svg { width: 20px; height: 20px; }
+
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.kpi-tile {
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kpi-val {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.kpi-lbl { font-size: 10.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.05em; }
+
+.kpi-bar {
+  margin-top: 4px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.kpi-bar > i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+
+.clean-item { transition: border-color 0.14s ease, background 0.14s ease; }
+.clean-item:hover { border-color: var(--border-strong); }
+.clean-item.accent-ok { border-left: 3px solid var(--ok); }
+.clean-item.accent-warn { border-left: 3px solid var(--warn); }
+.clean-item.accent-brand { border-left: 3px solid var(--brand); }
+
+.impact-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.impact-dots { display: inline-flex; gap: 2px; }
+.impact-dots i { width: 6px; height: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); display: block; }
+.impact-dots.alto i { background: var(--ok); }
+.impact-dots.medio i:nth-child(-n+2) { background: var(--brand); }
+.impact-dots.baixo i:nth-child(1) { background: var(--text-3); }
+
+/* Cor lateral discreta nos cards da Agenda */
+.agenda-card.kind-reuniao { border-left: 3px solid var(--brand); }
+.agenda-card.kind-prazo { border-left: 3px solid var(--warn); }
+.agenda-card.kind-lembrete { border-left: 3px solid var(--ok); }
+
+/* Pipeline visual do Fluxo Automático no SharePoint */
+.sp-flow-bar {
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(90deg, rgba(31, 123, 196, 0.06), transparent 60%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.flow-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.flow-node strong { color: var(--text); font-weight: 600; }
+.flow-node.flow-active { border-color: rgba(31, 123, 196, 0.45); background: rgba(31, 123, 196, 0.1); color: #cbe5fa; }
+.flow-arrow { color: var(--text-3); font-size: 12px; flex-shrink: 0; }
 
 /* Impressão limpa em PDF da Ata */
 @media print {

@@ -70,8 +70,14 @@ function setStatus(text, mode = "idle") {
   }
   $("statusText").textContent = text;
   const dot = $("statusDot");
+  const eq = $("eqBars");
   dot.className = "status-dot";
   if (mode !== "idle") dot.classList.add(mode);
+  if (eq) {
+    const isLive = mode === "live";
+    eq.classList.toggle("hidden", !isLive);
+    dot.classList.toggle("hidden", isLive);
+  }
 
   if (mode === "busy") {
     const start = Date.now();
@@ -421,8 +427,15 @@ function renderAnalysis(analysis) {
   if (!analysis || !analysis.summary) {
     org.innerHTML = `
       <div class="empty">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M5 10a7 7 0 0 0 14 0" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </svg>
+        </div>
         <div class="empty-title">Pronto para acompanhar a reunião</div>
-        Clique em <strong>Gravar</strong> para escutar a sala, ou importe um áudio pelo menu ao lado.
+        Clique em <strong>Gravar</strong> para escutar a sala, anexe documentos de pauta ou importe um áudio.
         <br />
         <button class="empty-action" id="btnInlineDemo">Testar com uma reunião de exemplo</button>
       </div>`;
@@ -431,21 +444,45 @@ function renderAnalysis(analysis) {
 
     radar.innerHTML = `
       <div class="empty">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+          </svg>
+        </div>
         <div class="empty-title">Possibilidades & Insights</div>
-        Durante a conversa, novas oportunidades, perguntas estratégicas e alertas aparecem aqui conforme a lente ativa.
+        Durante a conversa, novas oportunidades, perguntas estratégicas e continuidade de reuniões passadas aparecem aqui.
       </div>`;
     return;
   }
 
-  // Esquerda: Resumo, Resoluções (clicáveis), Tópicos, Ideias, Encaminhamentos
-  let orgHtml = `<div class="doc-section"><div class="summary-lead">${escapeHtml(analysis.summary)}</div></div>`;
+  // Esquerda: KPIs visuais + Resumo + Resoluções + Tópicos + Ideias + Encaminhamentos
+  const totalSegs = (state.currentMeeting?.transcript || []).length;
+  const totalRes = (analysis.resolutions || []).length;
+  const approvedRes = (analysis.resolutions || []).filter((r) => r.status === "aprovada").length;
+  const resPct = totalRes ? Math.round((approvedRes / totalRes) * 100) : 0;
+  const totalIdeas = (analysis.ideas || []).length;
+  const totalActions = (analysis.action_items || []).length;
+
+  let orgHtml = `
+    <div class="kpi-strip">
+      <div class="kpi-tile"><span class="kpi-val">${totalSegs}</span><span class="kpi-lbl">Falas</span></div>
+      <div class="kpi-tile">
+        <span class="kpi-val">${approvedRes}/${totalRes}</span>
+        <span class="kpi-lbl">Resoluções</span>
+        <div class="kpi-bar"><i style="width:${resPct}%"></i></div>
+      </div>
+      <div class="kpi-tile"><span class="kpi-val">${totalIdeas}</span><span class="kpi-lbl">Ideias</span></div>
+      <div class="kpi-tile"><span class="kpi-val">${totalActions}</span><span class="kpi-lbl">Ações</span></div>
+    </div>
+    <div class="doc-section"><div class="summary-lead">${escapeHtml(analysis.summary)}</div></div>`;
 
   if (analysis.resolutions?.length) {
     orgHtml += `<div class="doc-section"><div class="doc-label">Resoluções (clique no status para alternar)</div>`;
     for (const r of analysis.resolutions) {
       const cls = r.status === "aprovada" ? "pill-high" : r.status === "revisitar" ? "pill-warn" : "";
+      const cardAccent = r.status === "aprovada" ? "accent-ok" : r.status === "revisitar" ? "accent-warn" : "";
       orgHtml += `
-        <div class="clean-item">
+        <div class="clean-item ${cardAccent}">
           <div class="clean-item-head">
             <span class="clean-item-title">${escapeHtml(r.title)}</span>
             <button class="pill pill-btn ${cls}" data-res-id="${escapeHtml(r.id)}" data-res-status="${escapeHtml(r.status)}">${escapeHtml(r.status)}</button>
@@ -537,11 +574,15 @@ function renderAnalysis(analysis) {
   if (analysis.possibilities?.length) {
     radarHtml += `<div class="doc-section"><div class="doc-label">Possibilidades identificadas</div>`;
     for (const pos of analysis.possibilities) {
+      const imp = (pos.impact || "medio").toLowerCase();
       radarHtml += `
-        <div class="clean-item">
+        <div class="clean-item accent-brand">
           <div class="clean-item-head">
             <span class="clean-item-title">${escapeHtml(pos.title)}</span>
-            <span class="pill ${pos.impact === "alto" ? "pill-high" : ""}">Impacto ${escapeHtml(pos.impact || "médio")}</span>
+            <span class="impact-meter">
+              <span>${escapeHtml(pos.impact || "médio")}</span>
+              <span class="impact-dots ${escapeHtml(imp)}"><i></i><i></i><i></i></span>
+            </span>
           </div>
           <div class="clean-item-desc">${escapeHtml(pos.why_it_fits)}</div>
           <div class="clean-item-sub"><strong>Piloto:</strong> ${escapeHtml(pos.suggested_pilot)}</div>
@@ -1783,6 +1824,27 @@ function renderSharePointView() {
   $("chkSpAutoSave").checked = sp.auto_save !== false;
   $("chkSpAutoFlow").checked = sp.auto_flow !== false;
 
+  // Pipeline visual vivo do Fluxo Automático
+  const flowBar = $("spFlowBar");
+  if (flowBar) {
+    const nIn = (sp.inbox || []).length;
+    const nClips = (state.clips || []).length;
+    const nAtas = (sp.saved_minutes || []).length;
+    const nDeliv = (sp.saved_deliverables || []).length;
+    const nDocs = (sp.docs_library || []).length;
+    const autoOn = sp.auto_flow !== false;
+    flowBar.innerHTML = `
+      <span class="flow-node">Entrada <strong>${nIn}</strong></span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-node ${autoOn ? "flow-active" : ""}">Fluxo Automático <strong>${autoOn ? "Ativo" : "Pausado"}</strong></span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-node">Ctrl+V <strong>${nClips}</strong></span>
+      <span class="flow-node">Atas <strong>${nAtas}</strong></span>
+      <span class="flow-node">Entregáveis <strong>${nDeliv}</strong></span>
+      <span class="flow-node">Biblioteca <strong>${nDocs}</strong></span>
+    `;
+  }
+
   if (!sp.configured || !sp.exists) {
     $("spPathLabel").textContent = sp.configured ? `Pasta não encontrada: ${sp.root}` : "SharePoint / OneDrive não conectado";
     $("spPathHint").textContent = "Clique em 'Escolher pasta…' no topo para selecionar sua pasta sincronizada. O AURA cria automaticamente as 4 subpastas organizadas.";
@@ -2155,7 +2217,7 @@ function renderAgendaList() {
     for (const it of list) {
       const metaParts = [it.participants, it.notes].filter(Boolean).join(" · ");
       html += `
-        <div class="agenda-card ${it.done ? "done" : ""}">
+        <div class="agenda-card kind-${escapeHtml(it.kind || "reuniao")} ${it.done ? "done" : ""}">
           <input type="checkbox" class="agenda-check" data-ag-done="${escapeHtml(it.id)}" ${it.done ? "checked" : ""} />
           <div class="agenda-card-body">
             <div class="agenda-card-top">
