@@ -2666,6 +2666,21 @@ function renderAuraHome() {
   if ($("auraGreeting")) $("auraGreeting").textContent = `${snap.greeting}! Como posso ajudar?`;
   if ($("auraStatusLine")) $("auraStatusLine").textContent = snap.status_line || "Pronta para trabalhar com você.";
 
+  // Badges ao vivo nos chips de Radar e Cérebro CPA
+  const rBadge = $("qaRadarBadge");
+  if (rBadge) {
+    const openN = snap.radar_open_count || 0;
+    rBadge.textContent = openN;
+    rBadge.classList.toggle("hidden", openN === 0);
+    rBadge.classList.toggle("danger", (snap.radar_overdue_count || 0) > 0);
+  }
+  const kbBadge = $("qaKbBadge");
+  if (kbBadge) {
+    const docN = snap.knowledge_doc_count || 0;
+    kbBadge.textContent = docN;
+    kbBadge.classList.toggle("hidden", docN === 0);
+  }
+
   // 3 Cartões Visuais do Agora
   const grid = $("auraPulseGrid");
   if (grid) {
@@ -2752,6 +2767,55 @@ function renderAuraHomeFeed(history) {
       const cardsEl = document.createElement("div");
       cardsEl.className = "aura-action-cards";
       for (const c of turn.cards) {
+        if ((c.kind || "").startsWith("vision_")) {
+          const vCard = document.createElement("div");
+          vCard.className = "vision-card";
+          const fieldsHtml = (c.fields || [])
+            .map((f) => `<span class="vision-field-chip"><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(f.value)}</span>`)
+            .join("");
+          const stepsHtml = (c.diagnosis_steps || []).length
+            ? `<ol class="vision-steps">${c.diagnosis_steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>`
+            : "";
+          const mermaidId = c.mermaid_code ? `vm_${Math.random().toString(36).slice(2, 9)}` : "";
+          vCard.innerHTML = `
+            <div class="vision-card-head">
+              ${c.image_url ? `<img class="aura-action-card-img" src="${escapeHtml(c.image_url)}" alt="foto" />` : ""}
+              <div class="aura-action-card-body">
+                <span class="vision-cat-pill">${escapeHtml(c.category_label || "Leitura Visual")}</span>
+                <div class="aura-action-card-title">${escapeHtml(c.title || "")}</div>
+                <div class="aura-action-card-sub">${escapeHtml(c.subtitle || "")}</div>
+              </div>
+            </div>
+            ${fieldsHtml ? `<div class="vision-fields">${fieldsHtml}</div>` : ""}
+            ${stepsHtml}
+            ${mermaidId ? `<div class="vision-mermaid-box" id="${mermaidId}"><span class="meta-subtle">Renderizando fluxograma…</span></div>` : ""}
+            <div class="vision-card-foot">
+              <span class="meta-subtle">${c.mermaid_code ? "Fluxograma extraído da foto" : c.ticket_draft ? "Chamado técnico pronto" : "Foto salva e lida"}</span>
+              ${c.cta_label ? `<button type="button" class="btn btn-primary">${escapeHtml(c.cta_label)}</button>` : ""}
+            </div>
+          `;
+          const ctaBtn = vCard.querySelector(".vision-card-foot button");
+          if (ctaBtn) {
+            ctaBtn.addEventListener("click", () => handleAuraCardAction(c.cta_action, c.cta_target, c));
+          }
+          cardsEl.appendChild(vCard);
+
+          if (mermaidId && c.mermaid_code && window.mermaid) {
+            setTimeout(async () => {
+              try {
+                window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
+                const { svg } = await window.mermaid.render(`svg_${mermaidId}`, c.mermaid_code);
+                const el = document.getElementById(mermaidId);
+                if (el) el.innerHTML = svg;
+              } catch (_) {
+                const el = document.getElementById(mermaidId);
+                if (el) el.innerHTML = `<pre class="meta-subtle">${escapeHtml(c.mermaid_code)}</pre>`;
+              }
+            }, 60);
+          }
+          continue;
+        }
+
         const card = document.createElement("div");
         card.className = `aura-action-card kind-${escapeHtml(c.kind || "info")}`;
         card.innerHTML = `
@@ -2764,7 +2828,7 @@ function renderAuraHomeFeed(history) {
         `;
         const ctaBtn = card.querySelector("button");
         if (ctaBtn && c.cta_action) {
-          ctaBtn.addEventListener("click", () => handleAuraCardAction(c.cta_action, c.cta_target));
+          ctaBtn.addEventListener("click", () => handleAuraCardAction(c.cta_action, c.cta_target, c));
         }
         cardsEl.appendChild(card);
       }
@@ -2775,9 +2839,11 @@ function renderAuraHomeFeed(history) {
   feed.scrollTop = feed.scrollHeight;
 }
 
-async function handleAuraCardAction(action, target) {
+async function handleAuraCardAction(action, target, cardObj = null) {
   if (action === "open_view") {
     if (target === "voice") openVoiceLiveModal();
+    else if (target === "radar") openRadarModal();
+    else if (target === "knowledge") openKnowledgeModal();
     else switchMainView(target);
   } else if (action === "open_meeting" && target) {
     await selectMeeting(target);
@@ -2787,6 +2853,188 @@ async function handleAuraCardAction(action, target) {
   } else if (action === "open_meeting_deliverables" && target) {
     await selectMeeting(target);
     switchLeftTab("deliverables");
+  } else if (action === "copy_text" && target) {
+    try {
+      await navigator.clipboard.writeText(target);
+      toast("Texto copiado pronto para colar no WhatsApp ou chamado!", "success");
+    } catch (_) {
+      toast(target, "info");
+    }
+  } else if (action === "save_vision_flowchart" && cardObj) {
+    try {
+      const res = await api("/api/vision/save-flowchart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cardObj.title || "Fluxograma do Quadro Branco",
+          summary: cardObj.subtitle || "",
+          mermaid_code: cardObj.mermaid_code || "",
+          extracted_text: cardObj.extracted_text || "",
+          vault_id: state.activeVaultId || "geral",
+        }),
+      });
+      await refreshMeetingsList();
+      await selectMeeting(res.meeting.id);
+      switchLeftTab("deliverables");
+      toast("Fluxograma salvo como reunião e aberto em Entregáveis!", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+}
+
+// ─── Radar Visual de Pendências & Cérebro CPA ────────────────────────────────
+
+const radarState = { data: null, filter: "open", owner: "" };
+
+async function openRadarModal() {
+  $("radarModal")?.classList.remove("hidden");
+  await refreshRadarModal();
+}
+
+async function refreshRadarModal() {
+  try {
+    const vid = state.activeVaultId || "geral";
+    radarState.data = await api(`/api/radar?vault_id=${encodeURIComponent(vid)}`);
+    renderRadarModal();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderRadarModal() {
+  const data = radarState.data;
+  if (!data) return;
+  const c = data.counts || {};
+  $("radarKpiRow").innerHTML = `
+    <div class="radar-kpi"><div class="radar-kpi-val">${c.open || 0}</div><div class="radar-kpi-lbl">Abertas</div></div>
+    <div class="radar-kpi danger"><div class="radar-kpi-val">${c.overdue || 0}</div><div class="radar-kpi-lbl">Atrasadas</div></div>
+    <div class="radar-kpi warn"><div class="radar-kpi-val">${c.today || 0}</div><div class="radar-kpi-lbl">Para hoje</div></div>
+    <div class="radar-kpi ok"><div class="radar-kpi-val">${c.done || 0}</div><div class="radar-kpi-lbl">Concluídas</div></div>
+  `;
+
+  const sel = $("radarOwnerFilter");
+  const curOwner = radarState.owner;
+  sel.innerHTML = `<option value="">Todos os responsáveis</option>` +
+    (data.owners || []).map((o) => `<option value="${escapeHtml(o)}" ${o === curOwner ? "selected" : ""}>${escapeHtml(o)}</option>`).join("");
+
+  let items = data.items || [];
+  if (radarState.filter === "open") items = items.filter((x) => !x.done);
+  else if (radarState.filter === "overdue") items = items.filter((x) => x.urgency === "overdue");
+  else if (radarState.filter === "done") items = items.filter((x) => x.done);
+  if (radarState.owner) items = items.filter((x) => x.owner === radarState.owner);
+
+  const list = $("radarList");
+  if (!items.length) {
+    list.innerHTML = `<div class="meeting-empty-vault">Nenhuma pendência neste filtro. Tudo em dia!</div>`;
+    return;
+  }
+
+  list.innerHTML = "";
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = `radar-item urg-${item.urgency}`;
+    row.innerHTML = `
+      <input type="checkbox" ${item.done ? "checked" : ""} style="margin-top:3px;cursor:pointer;" />
+      <div class="radar-item-body">
+        <div class="radar-item-title">${escapeHtml(item.title)}</div>
+        <div class="radar-item-meta">
+          <strong>${escapeHtml(item.owner)}</strong> · ${escapeHtml(item.deadline)} · ${escapeHtml(item.source_label)} (${escapeHtml(item.meeting_title)})
+        </div>
+      </div>
+      <div class="radar-item-actions">
+        <button type="button" class="btn-link" data-copy-wa="1" title="Copiar mensagem educada de cobrança">Copiar</button>
+        <a class="btn-wa" href="${escapeHtml(item.whatsapp_url)}" target="_blank" rel="noopener">WhatsApp</a>
+      </div>
+    `;
+    row.querySelector("input[type=checkbox]").addEventListener("change", async (e) => {
+      try {
+        await api(`/api/radar/${encodeURIComponent(item.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ done: e.target.checked }),
+        });
+        await Promise.all([refreshRadarModal(), refreshAgenda(), refreshAuraHome()]);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    row.querySelector("[data-copy-wa]").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(item.whatsapp_text);
+        toast("Cobrança educada copiada pro Ctrl+V!", "success");
+      } catch (_) {}
+    });
+    list.appendChild(row);
+  }
+}
+
+async function openKnowledgeModal() {
+  $("knowledgeModal")?.classList.remove("hidden");
+  await refreshKnowledgeDocs();
+  setTimeout(() => $("kbAskInput")?.focus(), 60);
+}
+
+async function refreshKnowledgeDocs() {
+  try {
+    const info = await api("/api/knowledge");
+    $("kbModalSub").textContent = `${info.doc_count} documento(s) indexados (${info.chunk_count} trechos) · respostas sempre citando arquivo e página/aba`;
+    const list = $("kbDocsList");
+    if (!info.docs.length) {
+      list.innerHTML = `<div class="meeting-empty-vault">Nenhum documento indexado ainda. Suba manuais, planilhas de Part Numbers ou POPs acima!</div>`;
+      return;
+    }
+    list.innerHTML = "";
+    for (const d of info.docs) {
+      const row = document.createElement("div");
+      row.className = "kb-doc-row";
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.name)}</div>
+          <div class="meta-subtle">${escapeHtml(d.origin)} · ${d.chunks} trechos · ${d.size_kb} KB</div>
+        </div>
+        ${d.can_delete ? `<button type="button" class="btn-link" data-del-kb="${escapeHtml(d.name)}">Remover</button>` : `<span class="vault-pill">SharePoint</span>`}
+      `;
+      const delBtn = row.querySelector("[data-del-kb]");
+      if (delBtn) {
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(`Remover "${d.name}" do Cérebro CPA?`)) return;
+          await api(`/api/knowledge/${encodeURIComponent(d.name)}`, { method: "DELETE" });
+          await Promise.all([refreshKnowledgeDocs(), refreshAuraHome()]);
+          toast("Documento removido.", "info");
+        });
+      }
+      list.appendChild(row);
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function askKnowledgeSubmit(question) {
+  const cleaned = (question || "").trim();
+  if (!cleaned) return;
+  const box = $("kbAnswerBox");
+  const btn = $("btnKbAsk");
+  btn.disabled = true;
+  box.classList.remove("hidden");
+  box.innerHTML = `<span class="meta-subtle">Pesquisando nos documentos da CPA…</span>`;
+  try {
+    const res = await api("/api/knowledge/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: cleaned }),
+    });
+    const citHtml = (res.citations || []).length
+      ? `<div class="kb-citations">${res.citations
+          .map((c) => `<div class="kb-cit-item"><strong>${escapeHtml(c.file)} · ${escapeHtml(c.location)}</strong><br/>${escapeHtml(c.excerpt)}</div>`)
+          .join("")}</div>`
+      : "";
+    box.innerHTML = `<div>${renderMarkdown(res.answer || "")}</div>${citHtml}`;
+  } catch (err) {
+    box.innerHTML = `<span style="color:#fca5a5;">${escapeHtml(err.message)}</span>`;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -2820,6 +3068,8 @@ async function sendAuraHomeMessage(text) {
 
     if (res.auto_nav?.type === "open_view") {
       if (res.auto_nav.view === "voice") openVoiceLiveModal();
+      else if (res.auto_nav.view === "radar") openRadarModal();
+      else if (res.auto_nav.view === "knowledge") openKnowledgeModal();
       else switchMainView(res.auto_nav.view);
     } else if (res.auto_nav?.type === "open_meeting" && res.auto_nav.id) {
       await selectMeeting(res.auto_nav.id);
@@ -2834,12 +3084,16 @@ async function sendAuraHomeMessage(text) {
 
 async function uploadFileToAuraHome(file) {
   if (!file) return;
-  toast(`Enviando "${file.name}" para a AURA…`, "info");
+  const typedHint = ($("auraHomeInput")?.value || "").trim();
+  if (typedHint) $("auraHomeInput").value = "";
+  const isImg = (file.type || "").startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+  toast(isImg ? `Lendo foto "${file.name}" com Visão AURA…` : `Enviando "${file.name}" para a AURA…`, "info");
   const fd = new FormData();
   fd.append("file", file);
   const qs = new URLSearchParams({
     vault_id: state.activeVaultId || "geral",
     meeting_id: state.currentMeeting?.id || "",
+    instruction: typedHint,
   });
   try {
     const res = await api(`/api/aura/upload?${qs.toString()}`, { method: "POST", body: fd });
@@ -2847,7 +3101,7 @@ async function uploadFileToAuraHome(file) {
     renderAuraHome();
     if (res.refresh_areas?.includes("meetings")) await refreshMeetingsList();
     if (res.refresh_areas?.includes("sharepoint")) await refreshSharePoint(true);
-    toast(`"${file.name}" processado pela AURA!`, "success");
+    toast(isImg ? "Foto lida e analisada pela AURA!" : `"${file.name}" processado pela AURA!`, "success");
   } catch (err) {
     toast(err.message, "error");
   }
@@ -3735,6 +3989,48 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (file) uploadFileToAuraHome(file);
     e.target.value = "";
+  });
+  $("auraCameraInput")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) uploadFileToAuraHome(file);
+    e.target.value = "";
+  });
+
+  // Radar de Pendências & Cérebro CPA
+  $("qaOpenRadar")?.addEventListener("click", openRadarModal);
+  $("btnCloseRadar")?.addEventListener("click", () => $("radarModal")?.classList.add("hidden"));
+  document.querySelectorAll("[data-rf]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      radarState.filter = btn.dataset.rf;
+      document.querySelectorAll("[data-rf]").forEach((b) => b.classList.toggle("active", b.dataset.rf === radarState.filter));
+      renderRadarModal();
+    });
+  });
+  $("radarOwnerFilter")?.addEventListener("change", (e) => {
+    radarState.owner = e.target.value;
+    renderRadarModal();
+  });
+
+  $("qaOpenKnowledge")?.addEventListener("click", openKnowledgeModal);
+  $("btnCloseKnowledge")?.addEventListener("click", () => $("knowledgeModal")?.classList.add("hidden"));
+  $("kbAskForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    askKnowledgeSubmit($("kbAskInput")?.value || "");
+  });
+  $("kbUploadInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    toast(`Indexando "${file.name}" no Cérebro CPA…`, "info");
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      await api("/api/knowledge/upload", { method: "POST", body: fd });
+      await Promise.all([refreshKnowledgeDocs(), refreshAuraHome()]);
+      toast(`"${file.name}" pronto para consulta com citação!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 
   // Assistente de Voz ao Vivo (Gemini 3.8 Live)

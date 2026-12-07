@@ -2116,6 +2116,301 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   .aura-turn { max-width: 94%; }
 }
 
+.chip-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(31, 123, 196, 0.25);
+  color: #93c5fd;
+}
+
+.chip-badge.danger {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+/* Cartões Ricos de Visão Inteligente (Câmera / Quadro Branco / Diagnóstico) */
+.vision-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  width: 100%;
+}
+
+.vision-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.vision-cat-pill {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(31, 123, 196, 0.18);
+  color: #93c5fd;
+  margin-bottom: 3px;
+}
+
+.vision-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vision-field-chip {
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.vision-field-chip strong {
+  color: var(--text);
+}
+
+.vision-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.vision-mermaid-box {
+  padding: 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.vision-mermaid-box svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.vision-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Radar Visual de Pendências */
+.modal-lg {
+  max-width: 720px;
+  width: 94vw;
+}
+
+.radar-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.radar-kpi {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.radar-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.radar-kpi.danger .radar-kpi-val { color: #f87171; }
+.radar-kpi.warn .radar-kpi-val { color: #fbbf24; }
+.radar-kpi.ok .radar-kpi-val { color: #34d399; }
+
+.radar-kpi-lbl {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.radar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.radar-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.radar-filter-btn {
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.radar-filter-btn.active {
+  background: rgba(31, 123, 196, 0.2);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #dbeafe;
+  font-weight: 600;
+}
+
+.radar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.radar-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brand, #1f7bc4);
+}
+
+.radar-item.urg-overdue { border-left-color: #ef4444; }
+.radar-item.urg-today { border-left-color: #f59e0b; }
+.radar-item.urg-done { border-left-color: #10b981; opacity: 0.65; }
+
+.radar-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.radar-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.radar-item.urg-done .radar-item-title { text-decoration: line-through; }
+
+.radar-item-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 3px;
+}
+
+.radar-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-wa {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn-wa:hover { background: rgba(16, 185, 129, 0.25); }
+
+/* Cérebro CPA (RAG com Citação) */
+.kb-ask-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.kb-ask-form .composer-input {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.kb-answer-box {
+  margin-top: 12px;
+  padding: 13px 15px;
+  border-radius: 11px;
+  background: rgba(31, 123, 196, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.32);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.kb-citations {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-cit-item {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.kb-cit-item strong { color: #93c5fd; }
+
+.kb-docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 30vh;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.kb-doc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .radar-kpi-row { grid-template-columns: repeat(2, 1fr); }
+  .radar-item { flex-wrap: wrap; }
+}
+
 /* Assistente de Voz ao Vivo (Gemini 3.8 Live) */
 .voice-launch-btn {
   border-color: rgba(31, 123, 196, 0.35);

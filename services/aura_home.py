@@ -11,7 +11,9 @@ from typing import Any
 from config import DATA_DIR, AppConfig, ensure_dirs
 from providers import get_provider
 from services.copilot_engine import generate_deliverable, generate_final_minutes
+from services.knowledge_base import ask_knowledge_base, list_knowledge_docs
 from services.privacy_shield import PrivacyShield
+from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip, scan_sharepoint
 from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked, lock_vault
 from storage import (
@@ -94,13 +96,17 @@ def get_home_snapshot(vault_id: str, cfg: AppConfig) -> dict[str, Any]:
             recent_meetings = []
     latest_meeting = recent_meetings[0] if recent_meetings else None
 
-    # SharePoint
+    # SharePoint, Radar & Cérebro CPA
     sp = scan_sharepoint(cfg.sharepoint_folder) if cfg.sharepoint_folder else {"inbox": [], "configured": False}
     inbox_count = len(sp.get("inbox") or [])
+    radar_snap = get_radar_snapshot(vid)
+    kb_info = list_knowledge_docs(cfg.sharepoint_folder)
 
     # Frase viva e humana resumindo o momento
     highlights: list[str] = []
-    if today_items:
+    if radar_snap["counts"]["overdue"]:
+        highlights.append(f"{radar_snap['counts']['overdue']} pendência(s) atrasada(s) no Radar")
+    elif today_items:
         highlights.append(f"{len(today_items)} compromisso(s) para hoje")
     elif pending_agenda:
         highlights.append(f"{len(pending_agenda)} item(ns) pendente(s) na agenda")
@@ -125,6 +131,9 @@ def get_home_snapshot(vault_id: str, cfg: AppConfig) -> dict[str, Any]:
         "latest_meeting": latest_meeting,
         "meetings_count": len(recent_meetings),
         "sharepoint_inbox_count": inbox_count,
+        "radar_open_count": radar_snap["counts"]["open"],
+        "radar_overdue_count": radar_snap["counts"]["overdue"],
+        "knowledge_doc_count": kb_info["doc_count"],
         "history": _load_home_chat(),
     }
 
@@ -197,7 +206,8 @@ async def interact_with_aura(
         '5) {"action":"generate_flowchart","meeting_id":"id ou vazio para usar a mais recente"}\n'
         '6) {"action":"send_clip","text":"texto para colocar no Ctrl+V e SharePoint"}\n'
         '7) {"action":"lock_vault"}\n'
-        '8) {"action":"open_view","view":"meetings|agenda|sharepoint|voice"}\n'
+        '8) {"action":"open_view","view":"meetings|agenda|sharepoint|voice|radar|knowledge"}\n'
+        '9) {"action":"ask_knowledge","query":"pergunta para buscar nos manuais, POPs, propostas e documentos do SharePoint (Cérebro CPA)"}\n'
         "Regras:\n"
         "- Converta datas relativas ('hoje', 'amanhã', 'terça de tarde') para YYYY-MM-DD e HH:MM usando a data atual.\n"
         "- Se o usuário apenas conversar ou pedir uma ideia/estratégia/resumo do dia, responda direto SEM bloco aura-actions.\n"
@@ -364,8 +374,25 @@ async def interact_with_aura(
 
             elif atype == "open_view":
                 view = str(act.get("view") or "").strip()
-                if view in {"meetings", "agenda", "sharepoint", "voice"}:
+                if view in {"meetings", "agenda", "sharepoint", "voice", "radar", "knowledge"}:
                     auto_nav = {"type": "open_view", "view": view}
+
+            elif atype == "ask_knowledge":
+                q_kb = str(act.get("query") or cleaned).strip()
+                try:
+                    kb_res = await ask_knowledge_base(q_kb, cfg)
+                    clean_reply = kb_res.get("answer") or clean_reply
+                    for cit in (kb_res.get("citations") or [])[:3]:
+                        cards.append({
+                            "kind": "citation",
+                            "title": f"{cit['file']} · {cit['location']}",
+                            "subtitle": cit.get("excerpt", "")[:140],
+                            "cta_label": "Abrir Cérebro CPA",
+                            "cta_action": "open_view",
+                            "cta_target": "knowledge",
+                        })
+                except Exception:
+                    pass
 
     # Salva conversa no histórico da AURA Home
     append_home_message("user", cleaned)

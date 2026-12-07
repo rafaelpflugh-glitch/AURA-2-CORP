@@ -51,9 +51,17 @@ from services.copilot_engine import (
     test_provider_connection,
 )
 from services.doc_parser import extract_document_text
+from services.knowledge_base import (
+    ask_knowledge_base,
+    delete_knowledge_upload,
+    list_knowledge_docs,
+    save_knowledge_upload,
+)
 from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
+from services.radar import get_radar_snapshot, toggle_radar_item
+from services.vision_reader import analyze_image_bytes
 from services.sharepoint_hub import (
     CLIPS_DIR,
     IMAGE_EXTS,
@@ -246,6 +254,22 @@ class AuraInteractRequest(BaseModel):
     message: str
     vault_id: str = DEFAULT_VAULT_ID
     meeting_id: str = ""
+
+
+class RadarToggleRequest(BaseModel):
+    done: bool
+
+
+class KnowledgeAskRequest(BaseModel):
+    question: str
+
+
+class VisionSaveFlowchartRequest(BaseModel):
+    title: str
+    summary: str = ""
+    mermaid_code: str
+    extracted_text: str = ""
+    vault_id: str = DEFAULT_VAULT_ID
 
 
 class DeliverableRequest(BaseModel):
@@ -1174,8 +1198,9 @@ async def api_aura_upload(
     file: UploadFile = File(...),
     vault_id: str = DEFAULT_VAULT_ID,
     meeting_id: str = "",
+    instruction: str = "",
 ) -> dict[str, Any]:
-    """Envio inteligente direto no chat da AURA: imagem -> Ctrl+V/SharePoint, áudio -> reunião transcrita, doc -> anexo."""
+    """Envio inteligente direto no chat da AURA: imagem -> Ctrl+V + Leitura Vision, áudio -> reunião transcrita, doc -> anexo."""
     from services.sharepoint_hub import AUDIO_EXTS, DOC_EXTS
 
     content = await file.read()
@@ -1185,7 +1210,7 @@ async def api_aura_upload(
     ext = Path(filename).suffix.lower()
     cfg = load_config()
 
-    # 1. Imagem -> vai direto pro Ctrl+V + SharePoint + cartão visual na conversa
+    # 1. Imagem -> salva no Ctrl+V/SharePoint + Leitura Inteligente Gemini Vision!
     if ext in IMAGE_EXTS:
         clip = await asyncio.to_thread(
             add_image_clip,
@@ -1194,19 +1219,73 @@ async def api_aura_upload(
             auto_copy=True,
             mirror_sp_root=cfg.sharepoint_folder,
         )
-        sub = "Já no Ctrl+V do PC e no SharePoint!" if clip.get("copied_to_pc") else "Salva na aba SharePoint / Clips pronta para copiar."
-        card = {
+        img_url = f"/api/clipboard/{clip['id']}/image"
+        clip_note = "Já copiada no Ctrl+V do PC!" if clip.get("copied_to_pc") else "Salva no SharePoint / Clips."
+
+        vision: dict[str, Any] | None = None
+        if cfg.gemini_api_key:
+            try:
+                vision = await analyze_image_bytes(content, filename, cfg, user_instruction=instruction)
+            except Exception:
+                vision = None
+
+        cards: list[dict[str, Any]] = []
+        if vision:
+            cat = vision.get("category", "geral")
+            cat_labels = {
+                "quadro_branco": "Quadro Branco / Fluxograma",
+                "equipamento_erro": "Diagnóstico Técnico / Equipamento",
+                "documento_nota": "Documento / Nota",
+                "geral": "Leitura Visual",
+            }
+            card: dict[str, Any] = {
+                "kind": f"vision_{cat}",
+                "category": cat,
+                "category_label": cat_labels.get(cat, "Leitura Visual"),
+                "title": vision.get("title") or filename,
+                "subtitle": clip_note,
+                "image_url": img_url,
+                "fields": vision.get("fields") or [],
+                "diagnosis_steps": vision.get("diagnosis_steps") or [],
+                "mermaid_code": vision.get("mermaid_code") or "",
+                "ticket_draft": vision.get("ticket_draft") or "",
+                "extracted_text": vision.get("extracted_text") or "",
+            }
+            if card["mermaid_code"]:
+                card["cta_label"] = "Salvar Fluxograma como Reunião"
+                card["cta_action"] = "save_vision_flowchart"
+            elif card["ticket_draft"]:
+                card["cta_label"] = "Copiar Chamado / WhatsApp"
+                card["cta_action"] = "copy_text"
+                card["cta_target"] = card["ticket_draft"]
+            else:
+                card["cta_label"] = "Abrir SharePoint"
+                card["cta_action"] = "open_view"
+                card["cta_target"] = "sharepoint"
+            cards.append(card)
+            reply_txt = vision.get("summary") or f"Analisei a imagem **{filename}**. {clip_note}"
+        else:
+            cards.append({
+                "kind": "image",
+                "title": filename,
+                "subtitle": clip_note,
+                "image_url": img_url,
+                "cta_label": "Abrir SharePoint",
+                "cta_action": "open_view",
+                "cta_target": "sharepoint",
+            })
+            reply_txt = f"Recebi a imagem **{filename}**! {clip_note}"
+
+        user_msg = f"Foto enviada: {filename}" + (f" ({instruction.strip()})" if instruction.strip() else "")
+        append_home_message("user", user_msg)
+        append_home_message("aura", reply_txt, cards=cards)
+        return {
             "kind": "image",
-            "title": filename,
-            "subtitle": sub,
-            "image_url": f"/api/clipboard/{clip['id']}/image",
-            "cta_label": "Abrir SharePoint",
-            "cta_action": "open_view",
-            "cta_target": "sharepoint",
+            "vision": vision,
+            "card": cards[0],
+            "refresh_areas": ["sharepoint"],
+            "snapshot": get_home_snapshot(vault_id, cfg),
         }
-        append_home_message("user", f"Enviei a imagem: {filename}")
-        append_home_message("aura", f"Recebi a imagem **{filename}**! {sub}", cards=[card])
-        return {"kind": "image", "card": card, "refresh_areas": ["sharepoint"], "snapshot": get_home_snapshot(vault_id, cfg)}
 
     # 2. Áudio -> cria reunião no cofre ativo e transcreve automaticamente
     if ext in AUDIO_EXTS:
@@ -1268,6 +1347,85 @@ async def api_aura_upload(
         return {"kind": "document", "card": card, "refresh_areas": ["meetings"], "snapshot": get_home_snapshot(vault_id, cfg)}
 
     raise HTTPException(status_code=400, detail=f"Formato {ext or 'desconhecido'} ainda não suportado.")
+
+
+@app.post("/api/vision/save-flowchart")
+async def api_vision_save_flowchart(req: VisionSaveFlowchartRequest) -> dict[str, Any]:
+    """Converte uma foto de quadro branco analisada pela AURA em Reunião + Entregável Fluxograma pronto."""
+    m = create_meeting(
+        title=req.title.strip() or "Fluxograma do Quadro Branco",
+        lens="qualidade_processos",
+        vault_id=req.vault_id or DEFAULT_VAULT_ID,
+    )
+    if req.extracted_text.strip():
+        _append_segment(m, text=req.extracted_text.strip(), speaker="Quadro Branco", source="vision")
+    m = load_meeting(m["id"]) or m
+    m.setdefault("deliverables", {})["flowchart"] = {
+        "title": req.title.strip() or "Fluxograma do Quadro Branco",
+        "summary": req.summary.strip() or "Extraído automaticamente da foto pela Visão AURA.",
+        "mermaid_code": req.mermaid_code.strip(),
+        "bottlenecks": [],
+        "improvements": [],
+    }
+    save_meeting(m)
+    return {"meeting": m}
+
+
+# ─── Radar Visual de Pendências (Cobranças de Todas as Reuniões + WhatsApp) ──
+
+@app.get("/api/radar")
+async def api_get_radar(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
+    return get_radar_snapshot(vault_id)
+
+
+@app.patch("/api/radar/{item_id:path}")
+async def api_toggle_radar(item_id: str, req: RadarToggleRequest) -> dict[str, Any]:
+    try:
+        return toggle_radar_item(item_id, req.done)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ─── Cérebro CPA (Busca Privada em Manuais, POPs & SharePoint com Citação) ───
+
+@app.get("/api/knowledge")
+async def api_knowledge_list() -> dict[str, Any]:
+    cfg = load_config()
+    return await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+
+
+@app.post("/api/knowledge/upload")
+async def api_knowledge_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo vazio.")
+    try:
+        saved = await asyncio.to_thread(save_knowledge_upload, file.filename or "manual.txt", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    cfg = load_config()
+    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+    return {"uploaded": saved.name, "knowledge": info}
+
+
+@app.delete("/api/knowledge/{filename}")
+async def api_knowledge_delete(filename: str) -> dict[str, Any]:
+    if not delete_knowledge_upload(filename):
+        raise HTTPException(status_code=404, detail="Documento não encontrado no Cérebro CPA.")
+    cfg = load_config()
+    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+    return {"deleted": filename, "knowledge": info}
+
+
+@app.post("/api/knowledge/ask")
+async def api_knowledge_ask(req: KnowledgeAskRequest) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await ask_knowledge_base(req.question, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao consultar Cérebro CPA: {exc}") from exc
 
 
 # ─── Documentos Anexados & Entregáveis (Fluxograma, RACI, Follow-up) ─────────

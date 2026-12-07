@@ -11,6 +11,8 @@ from google import genai
 from google.genai import types
 
 from config import AppConfig
+from services.knowledge_base import search_knowledge_chunks
+from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip
 from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked
 from storage import (
@@ -104,6 +106,27 @@ def _build_voice_tools() -> list[types.Tool]:
                             "text": types.Schema(type=types.Type.STRING, description="Texto a enviar"),
                         },
                         required=["text"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="search_cpa_knowledge",
+                    description="Pesquisa nos manuais técnicos, POPs, propostas, tabelas de Part Numbers e documentos do SharePoint da CPA retornando trechos com o nome exato do arquivo e página/aba.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "query": types.Schema(type=types.Type.STRING, description="Termo, código de peça, modelo ou assunto a buscar nos documentos da CPA"),
+                        },
+                        required=["query"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="get_radar_pending",
+                    description="Lista todas as cobranças e pendências abertas ou atrasadas de todas as reuniões e da Agenda (Radar de Pendências).",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={},
                     ),
                 ),
             ]
@@ -311,6 +334,36 @@ class GeminiLiveVoiceAssistant:
                 "area": "sharepoint",
                 "label": "Recado enviado para SharePoint / Clips",
             }
+
+        if name == "search_cpa_knowledge":
+            query = str(args.get("query") or "").strip()
+            hits = search_knowledge_chunks(query, self.cfg.sharepoint_folder, top_k=4)
+            if not hits:
+                return {"ok": True, "found": False, "message": "Nenhum trecho encontrado nos documentos do Cérebro CPA."}, None
+            results = [
+                {"source": f"{h['file']} ({h['location']})", "excerpt": h["text"][:450]}
+                for h in hits
+            ]
+            return {"ok": True, "found": True, "results": results}, {
+                "type": "action",
+                "area": "knowledge",
+                "label": f"Consultado Cérebro CPA ({hits[0]['file']})",
+            }
+
+        if name == "get_radar_pending":
+            snap = get_radar_snapshot(self.vault_id)
+            open_items = [
+                {
+                    "title": x["title"],
+                    "owner": x["owner"],
+                    "deadline": x["deadline"],
+                    "urgency": x["urgency"],
+                    "meeting": x["meeting_title"],
+                }
+                for x in snap["items"]
+                if not x["done"]
+            ][:8]
+            return {"ok": True, "counts": snap["counts"], "pending": open_items}, None
 
         return {"ok": False, "error": f"Ferramenta desconhecida: {name}"}, None
 
