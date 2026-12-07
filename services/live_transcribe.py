@@ -60,7 +60,7 @@ class GeminiLiveTranscriber:
             await self.on_event(payload)
 
     async def _run_loop(self) -> None:
-        client = genai.Client(api_key=self.api_key)
+        client = genai.Client(api_key=self.api_key, http_options={"api_version": "v1beta"})
         config = types.LiveConnectConfig(
             response_modalities=["TEXT"],
             input_audio_transcription=types.AudioTranscriptionConfig(),

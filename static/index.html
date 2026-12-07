@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -72,6 +72,16 @@
       <div class="meeting-list" id="meetingList"></div>
 
       <div class="sidebar-bottom">
+        <button class="sidebar-action voice-launch-btn" id="btnOpenVoiceLive" data-tip="Conversar por voz ao vivo com a AURA (responde falando em tempo real)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="23" />
+            <line x1="8" y1="23" x2="16" y2="23" />
+          </svg>
+          <span>Conversar por Voz</span>
+          <span class="voice-live-pill">Live</span>
+        </button>
         <button class="sidebar-action hidden" id="btnInstallPwa" data-tip="Instalar o AURA 2 CORP como aplicativo no celular ou PC">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0-4-4m4 4 4-4" />
@@ -429,6 +439,7 @@
         <button class="mobile-nav-btn active" data-mob-view="meetings">Reuniões</button>
         <button class="mobile-nav-btn" data-mob-view="agenda">Agenda</button>
         <button class="mobile-nav-btn" data-mob-view="sharepoint">SharePoint</button>
+        <button class="mobile-nav-btn mobile-nav-voice" id="btnMobileVoiceLive">Voz AURA</button>
       </nav>
     </main>
   </div>
@@ -781,6 +792,54 @@
     </div>
   </div>
 
+  <!-- Modal Assistente de Voz ao Vivo (Gemini 3.8 Live — Áudio Bidirecional em Tempo Real) -->
+  <div class="modal-backdrop hidden" id="voiceLiveModal">
+    <div class="modal voice-live-modal">
+      <div class="modal-head">
+        <div class="voice-live-head-title">
+          <img src="/static/cpa-logo.png" alt="CPA" class="voice-live-logo" onerror="this.style.display='none'" />
+          <div>
+            <h3>AURA · Voz ao Vivo</h3>
+            <span class="meta-subtle" id="voiceLiveSubtitle">Conversa natural em tempo real</span>
+          </div>
+        </div>
+        <button class="icon-btn" id="btnCloseVoiceLive" title="Encerrar conversa por voz">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="voice-live-body">
+        <div class="voice-mode-switch">
+          <button type="button" class="voice-mode-btn active" id="btnVoiceModeAuto" data-vmode="auto">Conversa livre (pausa longa)</button>
+          <button type="button" class="voice-mode-btn" id="btnVoiceModeManual" data-vmode="manual">Tocar p/ falar (zero corte)</button>
+        </div>
+
+        <div class="voice-orb-stage">
+          <div class="voice-orb" id="voiceOrb">
+            <div class="voice-orb-core"></div>
+            <div class="voice-orb-ring"></div>
+          </div>
+          <div class="voice-state-label" id="voiceStateLabel">Toque em Conectar para falar</div>
+        </div>
+
+        <div class="voice-transcript-feed" id="voiceTranscriptFeed">
+          <div class="voice-hint">
+            Fale naturalmente com a AURA: pergunte sobre suas reuniões, peça para agendar compromissos ou anotar ideias. Ela ouve com calma e responde falando.
+          </div>
+        </div>
+
+        <div class="voice-controls">
+          <button type="button" class="btn btn-primary voice-main-btn" id="btnVoicePrimaryAction">Iniciar conversa</button>
+          <button type="button" class="btn btn-subtle hidden" id="btnVoiceMute">Mutar mic</button>
+          <button type="button" class="btn btn-subtle hidden" id="btnVoiceHangup">Encerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Tela de Login Corporativa (ativa apenas quando AURA_ACCESS_PASSWORD estiver definida) -->
   <div class="login-overlay hidden" id="loginOverlay">
     <form class="login-card" id="loginForm" autocomplete="off">
@@ -803,6 +862,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

@@ -46,6 +46,7 @@ from services.copilot_engine import (
 )
 from services.doc_parser import extract_document_text
 from services.live_transcribe import GeminiLiveTranscriber
+from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.sharepoint_hub import (
     CLIPS_DIR,
@@ -838,6 +839,83 @@ async def ws_live_transcribe(websocket: WebSocket, meeting_id: str) -> None:
             pass
     finally:
         await transcriber.stop()
+
+
+@app.websocket("/ws/voice-assistant")
+async def ws_voice_assistant(
+    websocket: WebSocket,
+    meeting_id: str = "",
+    vault_id: str = DEFAULT_VAULT_ID,
+    vad_mode: str = "auto",
+) -> None:
+    """Conversa por voz bidirecional em tempo real com a AURA (Gemini 3.8 Live)."""
+    if is_auth_enabled() and not is_request_authenticated(websocket):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+    await websocket.accept()
+
+    cfg = load_config()
+    if not cfg.gemini_api_key:
+        await websocket.send_json({"type": "error", "message": "Configure a Gemini API Key nas Configurações."})
+        await websocket.close()
+        return
+
+    async def on_audio(pcm_24k: bytes) -> None:
+        try:
+            await websocket.send_bytes(pcm_24k)
+        except Exception:
+            pass
+
+    async def on_event(evt: dict[str, Any]) -> None:
+        try:
+            await websocket.send_json(evt)
+        except Exception:
+            pass
+
+    assistant = GeminiLiveVoiceAssistant(
+        cfg,
+        vault_id=vault_id,
+        meeting_id=meeting_id,
+        vad_mode=vad_mode,
+        on_audio=on_audio,
+        on_event=on_event,
+    )
+
+    try:
+        await assistant.start()
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            if msg.get("bytes"):
+                await assistant.send_audio(msg["bytes"])
+            elif msg.get("text"):
+                raw_txt = msg["text"]
+                if raw_txt == "STOP":
+                    break
+                try:
+                    import json as _json
+                    cmd = _json.loads(raw_txt)
+                    ctype = cmd.get("type")
+                    if ctype == "activity_start":
+                        await assistant.send_activity_start()
+                    elif ctype == "activity_end":
+                        await assistant.send_activity_end()
+                    elif ctype == "text" and cmd.get("text"):
+                        await assistant.send_text(str(cmd["text"]))
+                    elif ctype == "stop":
+                        break
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "message": str(exc)})
+        except Exception:
+            pass
+    finally:
+        await assistant.stop()
 
 
 # ─── Inteligência (Análise, Ata, Reprocessar, Edição Inline, Resoluções, Chat)

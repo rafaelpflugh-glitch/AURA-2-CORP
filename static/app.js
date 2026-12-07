@@ -1811,55 +1811,22 @@ async function sendAgendaNaturalCommand(text) {
   }
 }
 
-// Microfone discreto para falar comandos diretamente ao Copiloto (Alt+A)
+// ─── Comandos Rápidos por Voz no Chat/Agenda (Contínuo, sem corte no meio da frase) ─
 let voiceCmdRec = null;
+let voiceCmdActive = false;
 
 function toggleVoiceCommand(targetMode) {
   const isAgenda = targetMode === "agenda";
   const btn = isAgenda ? $("btnVoiceAgenda") : $("btnVoiceChat");
   const input = isAgenda ? $("agendaCommandInput") : $("chatInput");
 
-  if (voiceCmdRec) {
+  // Se já está ouvindo -> usuário decidiu parar e enviar agora!
+  if (voiceCmdActive && voiceCmdRec) {
+    voiceCmdActive = false;
     try { voiceCmdRec.stop(); } catch (_) {}
     voiceCmdRec = null;
     $("btnVoiceChat")?.classList.remove("listening");
     $("btnVoiceAgenda")?.classList.remove("listening");
-    return;
-  }
-
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    toast("Use Chrome ou Edge para falar comandos por voz.", "error");
-    return;
-  }
-
-  const rec = new SpeechRecognition();
-  rec.lang = "pt-BR";
-  rec.continuous = false;
-  rec.interimResults = true;
-  voiceCmdRec = rec;
-
-  btn.classList.add("listening");
-  input.placeholder = "Ouvindo seu comando…";
-  let finalTranscript = "";
-
-  rec.onresult = (event) => {
-    let interim = "";
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const t = event.results[i][0].transcript;
-      if (event.results[i].isFinal) finalTranscript += t + " ";
-      else interim += t;
-    }
-    input.value = (finalTranscript + interim).trim();
-  };
-
-  rec.onerror = (e) => {
-    if (e.error !== "no-speech") toast(`Microfone: ${e.error}`, "error");
-  };
-
-  rec.onend = () => {
-    voiceCmdRec = null;
-    btn.classList.remove("listening");
     input.placeholder = isAgenda
       ? "Fale ou digite… ex.: 'tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde'"
       : "Pergunte ou peça algo (ex.: agendar reunião, criar lembrete)…";
@@ -1869,9 +1836,368 @@ function toggleVoiceCommand(targetMode) {
       if (isAgenda) sendAgendaNaturalCommand(spoken);
       else sendChatQuestion(spoken);
     }
+    return;
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    openVoiceLiveModal();
+    return;
+  }
+
+  voiceCmdActive = true;
+  let accumulatedFinal = input.value.trim() ? input.value.trim() + " " : "";
+
+  const startChunk = () => {
+    if (!voiceCmdActive) return;
+    const rec = new SpeechRecognition();
+    rec.lang = "pt-BR";
+    rec.continuous = true;
+    rec.interimResults = true;
+    voiceCmdRec = rec;
+
+    btn.classList.add("listening");
+    input.placeholder = "Ouvindo… fale com calma e toque no mic de novo para enviar";
+
+    let sessionFinal = "";
+    rec.onresult = (event) => {
+      let interim = "";
+      sessionFinal = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const t = event.results[i][0].transcript;
+        if (event.results[i].isFinal) sessionFinal += t + " ";
+        else interim += t;
+      }
+      input.value = (accumulatedFinal + sessionFinal + interim).trim();
+    };
+
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        voiceCmdActive = false;
+        btn.classList.remove("listening");
+        toast("Permita o microfone no navegador.", "error");
+      }
+    };
+
+    rec.onend = () => {
+      // No celular o SpeechRecognition fecha sozinho em pausas curtas:
+      // NÃO envia no meio da fala — guarda o texto e continua ouvindo até o usuário tocar para enviar!
+      if (sessionFinal.trim()) {
+        accumulatedFinal = (accumulatedFinal + sessionFinal).trim() + " ";
+      }
+      if (voiceCmdActive) {
+        setTimeout(startChunk, 120);
+      } else {
+        voiceCmdRec = null;
+        btn.classList.remove("listening");
+      }
+    };
+
+    try { rec.start(); } catch (_) {}
   };
 
-  rec.start();
+  startChunk();
+}
+
+// ─── Assistente de Voz Bidirecional ao Vivo (Gemini 3.8 Live) ────────────────
+
+const voiceLive = {
+  ws: null,
+  audioCtx: null,
+  playCtx: null,
+  stream: null,
+  processor: null,
+  connected: false,
+  vadMode: "auto", // "auto" (1.6s pausa longa) | "manual" (tocar p/ falar, zero corte)
+  muted: false,
+  manualTalking: false,
+  nextPlayTime: 0,
+  activeSources: [],
+  speakTimer: null,
+  currentUserBubble: null,
+  currentAuraBubble: null,
+};
+
+function setVoiceOrbState(mode, label) {
+  const orb = $("voiceOrb");
+  if (orb) {
+    orb.classList.remove("listening", "speaking");
+    if (mode === "listening") orb.classList.add("listening");
+    if (mode === "speaking") orb.classList.add("speaking");
+  }
+  if ($("voiceStateLabel") && label) $("voiceStateLabel").textContent = label;
+}
+
+function appendVoiceMessage(role, text, appendToCurrent = false) {
+  const feed = $("voiceTranscriptFeed");
+  if (!feed || !text) return;
+  const hint = feed.querySelector(".voice-hint");
+  if (hint) hint.remove();
+
+  if (appendToCurrent) {
+    const key = role === "user" ? "currentUserBubble" : "currentAuraBubble";
+    if (!voiceLive[key]) {
+      const el = document.createElement("div");
+      el.className = `voice-msg ${role}`;
+      el.textContent = text;
+      feed.appendChild(el);
+      voiceLive[key] = el;
+    } else {
+      voiceLive[key].textContent += text;
+    }
+  } else {
+    const el = document.createElement("div");
+    el.className = `voice-msg ${role}`;
+    el.textContent = text;
+    feed.appendChild(el);
+  }
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function stopAuraAudioPlayback() {
+  for (const src of voiceLive.activeSources) {
+    try { src.stop(); } catch (_) {}
+  }
+  voiceLive.activeSources = [];
+  voiceLive.nextPlayTime = 0;
+  clearTimeout(voiceLive.speakTimer);
+}
+
+function playPcm24kChunk(arrayBuffer) {
+  if (!voiceLive.playCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    voiceLive.playCtx = new AC({ sampleRate: 24000 });
+  }
+  const ctx = voiceLive.playCtx;
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+
+  const pcm16 = new Int16Array(arrayBuffer);
+  if (!pcm16.length) return;
+
+  const float32 = new Float32Array(pcm16.length);
+  for (let i = 0; i < pcm16.length; i++) {
+    float32[i] = pcm16[i] / 32768.0;
+  }
+
+  const audioBuffer = ctx.createBuffer(1, float32.length, 24000);
+  audioBuffer.getChannelData(0).set(float32);
+
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuffer;
+  src.connect(ctx.destination);
+
+  const now = ctx.currentTime;
+  const startAt = Math.max(now + 0.015, voiceLive.nextPlayTime);
+  src.start(startAt);
+  voiceLive.nextPlayTime = startAt + audioBuffer.duration;
+  voiceLive.activeSources.push(src);
+
+  src.onended = () => {
+    const idx = voiceLive.activeSources.indexOf(src);
+    if (idx >= 0) voiceLive.activeSources.splice(idx, 1);
+  };
+
+  setVoiceOrbState("speaking", "AURA falando…");
+  clearTimeout(voiceLive.speakTimer);
+  const msRemaining = Math.max(200, (voiceLive.nextPlayTime - ctx.currentTime) * 1000 + 180);
+  voiceLive.speakTimer = setTimeout(() => {
+    if (!voiceLive.connected) return;
+    if (voiceLive.vadMode === "manual") {
+      setVoiceOrbState("idle", voiceLive.manualTalking ? "Ouvindo você… toque em Enviar quando terminar" : "Toque em Falar quando quiser responder");
+    } else {
+      setVoiceOrbState(voiceLive.muted ? "idle" : "listening", voiceLive.muted ? "Microfone mutado" : "Ouvindo você…");
+    }
+  }, msRemaining);
+}
+
+function updateVoiceButtons() {
+  const mainBtn = $("btnVoicePrimaryAction");
+  const muteBtn = $("btnVoiceMute");
+  const hangBtn = $("btnVoiceHangup");
+  if (!mainBtn) return;
+
+  if (!voiceLive.connected) {
+    mainBtn.textContent = "Iniciar conversa";
+    mainBtn.classList.remove("talking");
+    mainBtn.classList.remove("hidden");
+    muteBtn?.classList.add("hidden");
+    hangBtn?.classList.add("hidden");
+    return;
+  }
+
+  hangBtn?.classList.remove("hidden");
+  if (voiceLive.vadMode === "manual") {
+    muteBtn?.classList.add("hidden");
+    mainBtn.classList.remove("hidden");
+    if (voiceLive.manualTalking) {
+      mainBtn.textContent = "Terminar fala e enviar";
+      mainBtn.classList.add("talking");
+    } else {
+      mainBtn.textContent = "Toque para falar";
+      mainBtn.classList.remove("talking");
+    }
+  } else {
+    mainBtn.classList.add("hidden");
+    muteBtn?.classList.remove("hidden");
+    if (muteBtn) muteBtn.textContent = voiceLive.muted ? "Retomar mic" : "Mutar mic";
+  }
+}
+
+async function startVoiceLiveSession() {
+  await stopVoiceLiveSession(false);
+
+  // Cria AudioContexts diretamente no clique do usuário (obrigatório em iOS/Android)
+  const AC = window.AudioContext || window.webkitAudioContext;
+  voiceLive.playCtx = new AC({ sampleRate: 24000 });
+  voiceLive.audioCtx = new AC();
+  await Promise.all([
+    voiceLive.playCtx.resume().catch(() => {}),
+    voiceLive.audioCtx.resume().catch(() => {}),
+  ]);
+
+  setVoiceOrbState("idle", "Autorizando microfone…");
+  try {
+    voiceLive.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+  } catch (err) {
+    setVoiceOrbState("idle", "Microfone bloqueado — permita o acesso e tente de novo");
+    toast("Não foi possível abrir o microfone: " + err.message, "error");
+    return;
+  }
+
+  setVoiceOrbState("idle", "Conectando à AURA ao vivo…");
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const params = new URLSearchParams({
+    meeting_id: state.currentMeeting?.id || "",
+    vault_id: state.activeVaultId || "geral",
+    vad_mode: voiceLive.vadMode,
+  });
+  const ws = new WebSocket(`${proto}://${location.host}/ws/voice-assistant?${params.toString()}`);
+  ws.binaryType = "arraybuffer";
+  voiceLive.ws = ws;
+
+  ws.onopen = () => {
+    const srcNode = voiceLive.audioCtx.createMediaStreamSource(voiceLive.stream);
+    const proc = voiceLive.audioCtx.createScriptProcessor(4096, 1, 1);
+    const nativeRate = voiceLive.audioCtx.sampleRate;
+    proc.onaudioprocess = (ev) => {
+      if (!voiceLive.ws || voiceLive.ws.readyState !== WebSocket.OPEN) return;
+      if (!voiceLive.connected || voiceLive.muted) return;
+      if (voiceLive.vadMode === "manual" && !voiceLive.manualTalking) return;
+      const pcmBuf = downsampleTo16kPCM(ev.inputBuffer.getChannelData(0), nativeRate);
+      voiceLive.ws.send(pcmBuf);
+    };
+    srcNode.connect(proc);
+    proc.connect(voiceLive.audioCtx.destination);
+    voiceLive.processor = proc;
+  };
+
+  ws.onmessage = async (ev) => {
+    if (ev.data instanceof ArrayBuffer) {
+      playPcm24kChunk(ev.data);
+      return;
+    }
+    let data = {};
+    try { data = JSON.parse(ev.data); } catch { return; }
+
+    if (data.type === "status") {
+      if (data.status === "connected") {
+        voiceLive.connected = true;
+        voiceLive.muted = false;
+        voiceLive.manualTalking = false;
+        updateVoiceButtons();
+        if (voiceLive.vadMode === "manual") {
+          setVoiceOrbState("idle", "Conectada! Toque em 'Toque para falar' abaixo");
+        } else {
+          setVoiceOrbState("listening", "Ouvindo você… pode falar com calma");
+        }
+      } else {
+        setVoiceOrbState("idle", data.message || "Conectando…");
+      }
+    } else if (data.type === "input_transcript" && data.text) {
+      voiceLive.currentAuraBubble = null;
+      appendVoiceMessage("user", data.text, true);
+    } else if (data.type === "output_transcript" && data.text) {
+      voiceLive.currentUserBubble = null;
+      appendVoiceMessage("aura", data.text, true);
+    } else if (data.type === "interrupted") {
+      stopAuraAudioPlayback();
+      voiceLive.currentAuraBubble = null;
+      setVoiceOrbState("listening", "Ouvindo você…");
+    } else if (data.type === "turn_complete") {
+      voiceLive.currentUserBubble = null;
+      voiceLive.currentAuraBubble = null;
+    } else if (data.type === "action") {
+      appendVoiceMessage("action", `✓ ${data.label || "Ação executada"}`, false);
+      if (data.area === "agenda") refreshAgenda();
+      if (data.area === "sharepoint") refreshSharePoint(true);
+      if (data.area === "meeting" && state.currentMeeting) {
+        selectMeeting(state.currentMeeting.id).catch(() => {});
+      }
+    } else if (data.type === "error") {
+      toast(data.message || "Erro na conversa por voz.", "error");
+      stopVoiceLiveSession(false);
+    }
+  };
+
+  ws.onclose = () => {
+    if (voiceLive.connected) {
+      stopVoiceLiveSession(false);
+    }
+  };
+}
+
+async function stopVoiceLiveSession(closeModal = false) {
+  voiceLive.connected = false;
+  voiceLive.manualTalking = false;
+  voiceLive.muted = false;
+  voiceLive.currentUserBubble = null;
+  voiceLive.currentAuraBubble = null;
+  stopAuraAudioPlayback();
+
+  if (voiceLive.ws) {
+    try {
+      if (voiceLive.ws.readyState === WebSocket.OPEN) voiceLive.ws.send("STOP");
+      voiceLive.ws.close();
+    } catch (_) {}
+    voiceLive.ws = null;
+  }
+  if (voiceLive.processor) {
+    try { voiceLive.processor.disconnect(); } catch (_) {}
+    voiceLive.processor = null;
+  }
+  if (voiceLive.stream) {
+    voiceLive.stream.getTracks().forEach((t) => t.stop());
+    voiceLive.stream = null;
+  }
+  if (voiceLive.audioCtx) {
+    try { await voiceLive.audioCtx.close(); } catch (_) {}
+    voiceLive.audioCtx = null;
+  }
+  if (voiceLive.playCtx) {
+    try { await voiceLive.playCtx.close(); } catch (_) {}
+    voiceLive.playCtx = null;
+  }
+
+  updateVoiceButtons();
+  setVoiceOrbState("idle", "Conversa encerrada — toque em Iniciar para retomar");
+  if (closeModal) {
+    $("voiceLiveModal")?.classList.add("hidden");
+  }
+}
+
+function openVoiceLiveModal() {
+  $("voiceLiveModal")?.classList.remove("hidden");
+  updateVoiceButtons();
+  if (!voiceLive.connected) {
+    startVoiceLiveSession();
+  }
 }
 
 async function exportMinutes() {
@@ -2952,6 +3278,49 @@ function bindEvents() {
 
   $("btnInspectEncryption")?.addEventListener("click", inspectCurrentMeetingEncryption);
   $("btnCloseDiskAudit")?.addEventListener("click", () => $("diskAuditModal")?.classList.add("hidden"));
+
+  // Assistente de Voz ao Vivo (Gemini 3.8 Live)
+  $("btnOpenVoiceLive")?.addEventListener("click", openVoiceLiveModal);
+  $("btnMobileVoiceLive")?.addEventListener("click", openVoiceLiveModal);
+  $("btnCloseVoiceLive")?.addEventListener("click", () => stopVoiceLiveSession(true));
+  $("btnVoiceHangup")?.addEventListener("click", () => stopVoiceLiveSession(false));
+  $("btnVoiceMute")?.addEventListener("click", () => {
+    voiceLive.muted = !voiceLive.muted;
+    updateVoiceButtons();
+    setVoiceOrbState(voiceLive.muted ? "idle" : "listening", voiceLive.muted ? "Microfone mutado" : "Ouvindo você…");
+  });
+  $("btnVoicePrimaryAction")?.addEventListener("click", () => {
+    if (!voiceLive.connected) {
+      startVoiceLiveSession();
+      return;
+    }
+    if (voiceLive.vadMode === "manual" && voiceLive.ws && voiceLive.ws.readyState === WebSocket.OPEN) {
+      if (!voiceLive.manualTalking) {
+        stopAuraAudioPlayback();
+        voiceLive.manualTalking = true;
+        voiceLive.ws.send(JSON.stringify({ type: "activity_start" }));
+        setVoiceOrbState("listening", "Ouvindo você… fale com calma e toque abaixo para enviar");
+      } else {
+        voiceLive.manualTalking = false;
+        voiceLive.ws.send(JSON.stringify({ type: "activity_end" }));
+        setVoiceOrbState("idle", "AURA pensando e respondendo…");
+      }
+      updateVoiceButtons();
+    }
+  });
+  document.querySelectorAll("[data-vmode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextMode = btn.dataset.vmode;
+      if (nextMode === voiceLive.vadMode) return;
+      voiceLive.vadMode = nextMode;
+      document.querySelectorAll("[data-vmode]").forEach((b) => b.classList.toggle("active", b.dataset.vmode === nextMode));
+      if (voiceLive.connected) {
+        startVoiceLiveSession();
+      } else {
+        updateVoiceButtons();
+      }
+    });
+  });
 
   // PWA Install & Logout
   $("btnInstallPwa")?.addEventListener("click", async () => {
