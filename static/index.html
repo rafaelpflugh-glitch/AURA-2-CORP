@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=19" />
+  <link rel="stylesheet" href="/static/styles.css?v=20" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -656,11 +656,26 @@
           </label>
         </div>
 
-        <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API -->
+        <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API + Backup -->
         <details class="cfg-usage-details" id="cfgUsageDetails">
           <summary>Consumo &amp; Gastos Estimados da API (interno)</summary>
           <div class="cfg-usage-body" id="cfgUsageBody">
             <span class="meta-subtle">Carregando consumo…</span>
+          </div>
+        </details>
+
+        <details class="cfg-usage-details" id="cfgBackupDetails">
+          <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
+          <div class="cfg-usage-body">
+            <span class="meta-subtle">
+              Exporta reuniões, cofres (mantendo criptografia AES-256-GCM intacta), agenda, radar e documentos do Cérebro CPA.
+              <strong>Chaves de API e segredos de sessão nunca entram no backup.</strong>
+            </span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-subtle" id="btnExportBackup">Baixar Backup (.zip)</button>
+              <label class="btn btn-subtle" for="backupImportInput" style="cursor:pointer;">Restaurar Backup (.zip)</label>
+              <input type="file" id="backupImportInput" accept=".zip" hidden />
+            </div>
           </div>
         </details>
       </div>
@@ -1022,6 +1037,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

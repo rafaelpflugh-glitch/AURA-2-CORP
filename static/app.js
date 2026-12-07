@@ -4055,9 +4055,28 @@ function bindEvents() {
     e.target.value = "";
   });
 
-  // Painel discreto de consumo de API (só carrega quando o usuário abrir o bloco dentro de Configurações)
+  // Painel discreto de consumo de API + Backup .zip seguro (dentro de Configurações)
   $("cfgUsageDetails")?.addEventListener("toggle", (e) => {
     if (e.target.open) refreshApiUsagePanel();
+  });
+  $("btnExportBackup")?.addEventListener("click", () => {
+    window.location.href = "/api/backup/export";
+    toast("Baixando backup seguro (.zip sem chaves de API)…", "success");
+  });
+  $("backupImportInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!confirm(`Restaurar backup "${file.name}"? Os arquivos existentes com o mesmo ID serão atualizados.`)) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await api("/api/backup/import", { method: "POST", body: fd });
+      await Promise.all([refreshVaults(), refreshMeetingsList(), refreshAgenda(), refreshAuraHome()]);
+      toast(`Backup restaurado (${res.restored_files} arquivos)! Cofres criptografados trancados por segurança.`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 
   // Radar de Pendências & Cérebro CPA

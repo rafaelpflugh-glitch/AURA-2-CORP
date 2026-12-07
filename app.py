@@ -41,6 +41,7 @@ from services.aura_home import (
     interact_with_aura,
 )
 from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
+from services.backup_service import export_safe_backup_zip, import_safe_backup_zip
 from services.copilot_engine import (
     MEETING_LENSES,
     analyze_live_meeting,
@@ -172,6 +173,11 @@ async def auth_and_cache_middleware(request: Request, call_next):
             )
 
     response = await call_next(request)
+    # Cabeçalhos corporativos de segurança HTTP
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
     if path in {"/", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     if path == "/sw.js":
@@ -520,6 +526,27 @@ async def api_usage_summary() -> dict[str, Any]:
 @app.post("/api/usage/reset")
 async def api_usage_reset() -> dict[str, Any]:
     return reset_usage()
+
+
+@app.get("/api/backup/export")
+async def api_backup_export() -> Response:
+    raw_zip, filename = await asyncio.to_thread(export_safe_backup_zip)
+    return Response(
+        content=raw_zip,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/backup/import")
+async def api_backup_import(file: UploadFile = File(...)) -> dict[str, Any]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo de backup vazio.")
+    try:
+        return await asyncio.to_thread(import_safe_backup_zip, content)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Backup inválido: {exc}") from exc
 
 
 @app.post("/api/config")

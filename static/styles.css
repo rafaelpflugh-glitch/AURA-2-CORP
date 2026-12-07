@@ -2797,12 +2797,34 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   color: var(--text-3);
 }
 
-/* Impressão limpa em PDF da Ata */
+/* Mobile safe-area polish (Android/iOS gesture bars) */
+@media (max-width: 960px) {
+  .mobile-nav {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .aura-home-composer {
+    margin-bottom: 2px;
+  }
+}
+
+/* Impressão limpa em PDF da Ata (Timbrado Corporativo CPA) */
 @media print {
   html, body { background: #fff !important; color: #111 !important; height: auto !important; overflow: visible !important; }
-  .sidebar, .topbar, .pane-copilot, .pane-head, .inline-composer, .modal-backdrop, .toast-stack, .login-overlay { display: none !important; }
+  .sidebar, .topbar, .pane-copilot, .pane-head, .inline-composer, .modal-backdrop, .toast-stack, .login-overlay, .mobile-nav, .aura-home-workspace { display: none !important; }
   .layout, .main, .workspace, .pane-doc, .pane-content.active, .scroll-area {
     display: block !important; position: static !important; overflow: visible !important; height: auto !important; border: none !important; padding: 0 !important;
+  }
+  .minutes-doc::before {
+    content: "GRUPO CPA · AURA 2 CORP — Documento Corporativo Interno";
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #1f7bc4;
+    border-bottom: 2px solid #1f7bc4;
+    padding-bottom: 6px;
+    margin-bottom: 14px;
   }
   .minutes-doc h1, .minutes-doc h2, .minutes-doc h3, .minutes-doc strong, .minutes-doc th { color: #111 !important; }
   .minutes-doc p, .minutes-doc li, .minutes-doc td { color: #222 !important; }
