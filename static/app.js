@@ -1781,6 +1781,7 @@ function renderSharePointView() {
   const right = $("spRightCol");
 
   $("chkSpAutoSave").checked = sp.auto_save !== false;
+  $("chkSpAutoFlow").checked = sp.auto_flow !== false;
 
   if (!sp.configured || !sp.exists) {
     $("spPathLabel").textContent = sp.configured ? `Pasta não encontrada: ${sp.root}` : "SharePoint / OneDrive não conectado";
@@ -1806,9 +1807,27 @@ function renderSharePointView() {
   $("spPathLabel").textContent = sp.root;
   $("spPathHint").textContent = "Conectado · Áudios e documentos enviados pelo celular aparecem automaticamente em Entrada do Celular.";
 
-  // Coluna Esquerda: 01 Entrada Celular + 04 Documentos de Pauta
+  // Coluna Esquerda: Atividade Automática + 01 Entrada Celular + 04 Documentos de Pauta
+  const flowEvents = sp.flow_events || [];
   const inbox = sp.inbox || [];
-  let leftHtml = `
+  let leftHtml = "";
+
+  if (flowEvents.length) {
+    leftHtml += `<div class="doc-section"><div class="doc-label">Fluxo Automático · Processados recentemente</div>`;
+    for (const ev of flowEvents.slice(0, 6)) {
+      leftHtml += `
+        <div class="sp-file-row">
+          <div class="sp-file-info">
+            <div class="sp-file-name">${escapeHtml(ev.filename)}</div>
+            <div class="sp-file-meta">${escapeHtml(ev.time)} · ${escapeHtml(ev.summary)}</div>
+          </div>
+          <span class="pill ${ev.ok ? "pill-high" : "pill-warn"}">${ev.ok ? "Auto" : "Aviso"}</span>
+        </div>`;
+    }
+    leftHtml += `</div>`;
+  }
+
+  leftHtml += `
     <div class="doc-section">
       <div class="sp-section-head">
         <span class="doc-label" style="margin:0;">01 · Entrada do Celular (${inbox.length})</span>
@@ -1816,7 +1835,7 @@ function renderSharePointView() {
       </div>`;
 
   if (!inbox.length) {
-    leftHtml += `<div class="clean-item"><div class="clean-item-desc">Nenhum arquivo novo esperando. Jogue um áudio (<code>.m4a</code>, <code>.mp3</code>, <code>.wav</code>) ou PDF do celular em <code>01_Entrada_Celular</code> e clique em Atualizar.</div></div>`;
+    leftHtml += `<div class="clean-item"><div class="clean-item-desc">Pasta limpa. Com o <strong>Fluxo Automático</strong> ligado, qualquer imagem, texto, PDF ou áudio jogado em <code>01_Entrada_Celular</code> segue sozinho pro Ctrl+V, biblioteca ou Ata em poucos segundos.</div></div>`;
   } else {
     for (const f of inbox) {
       const isAudio = f.kind === "audio";
@@ -2394,15 +2413,36 @@ function bindEvents() {
 
   // SharePoint Hub
   $("btnSpPickFolder").addEventListener("click", pickSharePointFolder);
-  $("btnSpRefresh").addEventListener("click", () => refreshSharePoint(false));
+  $("btnSpRefresh").addEventListener("click", async () => {
+    try {
+      const info = await api("/api/sharepoint/run-flow", { method: "POST" });
+      state.sharepoint = info;
+      await Promise.all([refreshMeetingsList(), refreshSharePoint(true)]);
+      if (info.processed_now > 0) {
+        toast(`${info.processed_now} arquivo(s) processado(s) pelo Fluxo Automático!`, "success");
+      } else {
+        toast("SharePoint atualizado.", "info");
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
   $("btnSpOpenExplorer").addEventListener("click", () => openSharePointPath(""));
+  $("chkSpAutoFlow").addEventListener("change", async (e) => {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sharepoint_auto_flow: e.target.checked }),
+    });
+    toast(e.target.checked ? "Fluxo Automático ligado (roteia arquivos sozinho)." : "Fluxo Automático pausado.", "info");
+  });
   $("chkSpAutoSave").addEventListener("change", async (e) => {
     await api("/api/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sharepoint_auto_save: e.target.checked }),
     });
-    toast(e.target.checked ? "Auto-salvamento de Atas no SharePoint ativado." : "Auto-salvamento desativado.", "info");
+    toast(e.target.checked ? "Auto-salvamento no SharePoint ativado." : "Auto-salvamento desativado.", "info");
   });
   $("reminderChip").addEventListener("click", () => switchMainView("agenda"));
   $("btnNewAgendaItem").addEventListener("click", () => openAgendaModal());

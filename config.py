@@ -68,6 +68,7 @@ class AppConfig(BaseModel):
     export_folder: str = Field(default=str(EXPORTS_DIR))
     sharepoint_folder: str = Field(default="")
     sharepoint_auto_save: bool = Field(default=True)
+    sharepoint_auto_flow: bool = Field(default=True)
 
 
 def ensure_dirs() -> None:

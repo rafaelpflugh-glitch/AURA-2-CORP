@@ -315,12 +315,18 @@
         <div class="sp-banner" id="spBanner">
           <div class="sp-banner-info">
             <span class="sp-path" id="spPathLabel">Nenhuma pasta conectada</span>
-            <span class="meta-subtle" id="spPathHint">Selecione sua pasta sincronizada do SharePoint/OneDrive para trocar áudios, imagens e atas.</span>
+            <span class="meta-subtle" id="spPathHint">Tudo segue seu fluxo automaticamente: imagens/textos vão pro Ctrl+V, áudios viram Ata e PDFs vão pra biblioteca.</span>
           </div>
-          <label class="sp-autosave" data-tip="Salva automaticamente toda Ata gerada dentro de 02_Atas/Ano-Mês no SharePoint">
-            <input type="checkbox" id="chkSpAutoSave" checked />
-            <span>Auto-salvar Atas</span>
-          </label>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+            <label class="sp-autosave" data-tip="Monitora 01_Entrada_Celular a cada 4s: fotos e textos curtos vão pro Ctrl+V, áudios viram reunião+Ata e PDFs vão pra 04_Documentos_Pauta">
+              <input type="checkbox" id="chkSpAutoFlow" checked />
+              <span>Fluxo Automático</span>
+            </label>
+            <label class="sp-autosave" data-tip="Salva automaticamente toda Ata e Entregável gerado nas pastas corretas do SharePoint">
+              <input type="checkbox" id="chkSpAutoSave" checked />
+              <span>Auto-salvar</span>
+            </label>
+          </div>
         </div>
 
         <!-- Ponte Rápida Celular ↔ PC (Texto & Imagem direto pro Ctrl + V) -->
@@ -607,6 +613,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

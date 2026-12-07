@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from config import ensure_dirs, load_config, mask_secret, save_config
 from providers.gemini_provider import GeminiProvider
+from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
 from services.copilot_engine import (
     MEETING_LENSES,
     analyze_live_meeting,
@@ -207,6 +208,7 @@ class ConfigUpdateRequest(BaseModel):
     export_folder: str | None = None
     sharepoint_folder: str | None = None
     sharepoint_auto_save: bool | None = None
+    sharepoint_auto_flow: bool | None = None
 
 
 class SharePointSetupRequest(BaseModel):
@@ -817,6 +819,11 @@ async def api_generate_deliverable(meeting_id: str, req: DeliverableRequest) -> 
 
     meeting.setdefault("deliverables", {})[req.kind] = result
     save_meeting(meeting)
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+        try:
+            save_deliverable_to_sharepoint(cfg.sharepoint_folder, meeting, req.kind)
+        except Exception:
+            pass
     return result
 
 
@@ -887,6 +894,21 @@ async def api_sharepoint_status() -> dict[str, Any]:
     cfg = load_config()
     info = scan_sharepoint(cfg.sharepoint_folder)
     info["auto_save"] = cfg.sharepoint_auto_save
+    info["auto_flow"] = cfg.sharepoint_auto_flow
+    info["flow_events"] = get_auto_flow_events()
+    return info
+
+
+@app.post("/api/sharepoint/run-flow")
+async def api_sharepoint_run_flow() -> dict[str, Any]:
+    """Dispara 1 ciclo imediato do Fluxo Automático (usado ao clicar em Atualizar)."""
+    processed = await scan_inbox_once(ignore_stability=True)
+    cfg = load_config()
+    info = scan_sharepoint(cfg.sharepoint_folder)
+    info["auto_save"] = cfg.sharepoint_auto_save
+    info["auto_flow"] = cfg.sharepoint_auto_flow
+    info["flow_events"] = get_auto_flow_events()
+    info["processed_now"] = processed
     return info
 
 
@@ -1190,7 +1212,13 @@ async def _serve_all() -> None:
 
         threading.Thread(target=_open_browser, daemon=True).start()
 
-    await asyncio.gather(*(srv.serve() for srv in servers))
+    stop_event = asyncio.Event()
+    watcher_task = asyncio.create_task(run_auto_flow_watcher(stop_event))
+    try:
+        await asyncio.gather(*(srv.serve() for srv in servers))
+    finally:
+        stop_event.set()
+        watcher_task.cancel()
 
 
 if __name__ == "__main__":
