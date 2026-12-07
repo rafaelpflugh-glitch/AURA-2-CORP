@@ -34,6 +34,12 @@ from services.auth import (
     record_failed_attempt,
     verify_password,
 )
+from services.aura_home import (
+    append_home_message,
+    clear_home_chat,
+    get_home_snapshot,
+    interact_with_aura,
+)
 from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
 from services.copilot_engine import (
     MEETING_LENSES,
@@ -234,6 +240,12 @@ class ResolutionStatusRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
+
+
+class AuraInteractRequest(BaseModel):
+    message: str
+    vault_id: str = DEFAULT_VAULT_ID
+    meeting_id: str = ""
 
 
 class DeliverableRequest(BaseModel):
@@ -1125,6 +1137,137 @@ async def api_assistant_command(req: ChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Erro ao processar comando: {exc}") from exc
+
+
+# ─── AURA Home (Assistente Central Viva, Visual e Resolutiva) ────────────────
+
+@app.get("/api/aura/home")
+async def api_aura_home(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
+    cfg = load_config()
+    return get_home_snapshot(vault_id, cfg)
+
+
+@app.post("/api/aura/interact")
+async def api_aura_interact(req: AuraInteractRequest) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await interact_with_aura(
+            req.message,
+            vault_id=req.vault_id,
+            current_meeting_id=req.meeting_id,
+            cfg=cfg,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"AURA não conseguiu responder: {exc}") from exc
+
+
+@app.post("/api/aura/clear")
+async def api_aura_clear() -> dict[str, Any]:
+    clear_home_chat()
+    return {"cleared": True}
+
+
+@app.post("/api/aura/upload")
+async def api_aura_upload(
+    file: UploadFile = File(...),
+    vault_id: str = DEFAULT_VAULT_ID,
+    meeting_id: str = "",
+) -> dict[str, Any]:
+    """Envio inteligente direto no chat da AURA: imagem -> Ctrl+V/SharePoint, áudio -> reunião transcrita, doc -> anexo."""
+    from services.sharepoint_hub import AUDIO_EXTS, DOC_EXTS
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo vazio.")
+    filename = file.filename or "arquivo"
+    ext = Path(filename).suffix.lower()
+    cfg = load_config()
+
+    # 1. Imagem -> vai direto pro Ctrl+V + SharePoint + cartão visual na conversa
+    if ext in IMAGE_EXTS:
+        clip = await asyncio.to_thread(
+            add_image_clip,
+            filename,
+            content,
+            auto_copy=True,
+            mirror_sp_root=cfg.sharepoint_folder,
+        )
+        sub = "Já no Ctrl+V do PC e no SharePoint!" if clip.get("copied_to_pc") else "Salva na aba SharePoint / Clips pronta para copiar."
+        card = {
+            "kind": "image",
+            "title": filename,
+            "subtitle": sub,
+            "image_url": f"/api/clipboard/{clip['id']}/image",
+            "cta_label": "Abrir SharePoint",
+            "cta_action": "open_view",
+            "cta_target": "sharepoint",
+        }
+        append_home_message("user", f"Enviei a imagem: {filename}")
+        append_home_message("aura", f"Recebi a imagem **{filename}**! {sub}", cards=[card])
+        return {"kind": "image", "card": card, "refresh_areas": ["sharepoint"], "snapshot": get_home_snapshot(vault_id, cfg)}
+
+    # 2. Áudio -> cria reunião no cofre ativo e transcreve automaticamente
+    if ext in AUDIO_EXTS:
+        if not cfg.gemini_api_key:
+            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para transcrever áudios.")
+        meeting = create_meeting(title=Path(filename).stem.replace("_", " "), vault_id=vault_id)
+        saved_audio = save_meeting_audio(meeting, content, ext=ext)
+        gemini = GeminiProvider(
+            api_key=cfg.gemini_api_key,
+            live_model=cfg.gemini_live_model,
+            deep_model=cfg.gemini_deep_model,
+            transcribe_model=cfg.gemini_transcribe_model,
+        )
+        # Se cofre criptografado, descriptografa temporariamente para enviar ao transcriber
+        raw_audio_bytes = read_meeting_audio_bytes(meeting) or content
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            tmp.write(raw_audio_bytes)
+            tmp_path = tmp.name
+        try:
+            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type=f"audio/{ext.lstrip('.') or 'webm'}")
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        added = [
+            _append_segment(meeting, text=txt, speaker=spk, source="aura_upload")
+            for spk, txt in _parse_transcript_lines(raw_text)
+        ]
+        card = {
+            "kind": "meeting",
+            "title": meeting["title"],
+            "subtitle": f"Áudio transcrito ({len(added)} falas) · pronto para gerar Ata ou Fluxograma",
+            "cta_label": "Abrir reunião",
+            "cta_action": "open_meeting",
+            "cta_target": meeting["id"],
+        }
+        append_home_message("user", f"Enviei o áudio: {filename}")
+        append_home_message("aura", f"Transcrevi o áudio **{filename}** ({len(added)} trechos)! Quer que eu já gere a Ata ou um Fluxograma?", cards=[card])
+        return {"kind": "audio", "card": card, "refresh_areas": ["meetings"], "snapshot": get_home_snapshot(vault_id, cfg)}
+
+    # 3. Documento (PDF, XLSX, MD, TXT) -> anexa na reunião ativa ou cria uma
+    if ext in DOC_EXTS:
+        extracted = extract_document_text(filename, content)
+        meeting = load_meeting(meeting_id) if meeting_id else None
+        if not meeting:
+            meeting = create_meeting(title=f"Pauta · {Path(filename).stem}", vault_id=vault_id)
+        add_meeting_attachment(meeting, filename, extracted)
+        card = {
+            "kind": "document",
+            "title": filename,
+            "subtitle": f"Anexado em \"{meeting['title']}\" ({len(extracted)} caracteres lidos)",
+            "cta_label": "Abrir reunião",
+            "cta_action": "open_meeting",
+            "cta_target": meeting["id"],
+        }
+        append_home_message("user", f"Enviei o documento: {filename}")
+        append_home_message("aura", f"Li o documento **{filename}** e deixei anexado em \"{meeting['title']}\". Pode me perguntar qualquer coisa sobre ele!", cards=[card])
+        return {"kind": "document", "card": card, "refresh_areas": ["meetings"], "snapshot": get_home_snapshot(vault_id, cfg)}
+
+    raise HTTPException(status_code=400, detail=f"Formato {ext or 'desconhecido'} ainda não suportado.")
 
 
 # ─── Documentos Anexados & Entregáveis (Fluxograma, RACI, Follow-up) ─────────

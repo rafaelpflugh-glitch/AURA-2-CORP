@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -62,9 +62,10 @@
         </button>
       </div>
 
-      <!-- Alternador limpo Reuniões / Agenda / SharePoint -->
-      <div class="nav-switch nav-switch-3">
-        <button class="nav-pill active" id="navMeetings" data-tip="Histórico e sala de reuniões">Reuniões</button>
+      <!-- Alternador limpo AURA / Reuniões / Agenda / SharePoint -->
+      <div class="nav-switch nav-switch-4">
+        <button class="nav-pill active" id="navAura" data-tip="Assistente AURA central — converse, resolva tarefas e acompanhe seu dia">AURA</button>
+        <button class="nav-pill" id="navMeetings" data-tip="Histórico e sala de reuniões">Reuniões</button>
         <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">Agenda <span class="nav-count hidden" id="agendaTodayBadge">0</span></button>
         <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">SharePoint <span class="nav-count hidden" id="spInboxBadge">0</span></button>
       </div>
@@ -221,6 +222,14 @@
           </button>
           </div>
 
+          <div class="topbar-agenda-actions hidden" id="topbarAuraActions">
+            <button class="btn btn-subtle" id="btnAuraClearChat" data-tip="Iniciar nova conversa limpa na tela inicial">Limpar</button>
+            <button class="btn btn-primary" id="btnAuraHeaderVoice" data-tip="Conversar por voz ao vivo com a AURA">
+              <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              <span>Falar ao vivo</span>
+            </button>
+          </div>
+
           <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
             <button class="btn btn-primary" id="btnNewAgendaItem" data-tip="Agendar nova reunião, prazo ou lembrete">+ Novo compromisso</button>
           </div>
@@ -233,8 +242,76 @@
         </div>
       </header>
 
+      <!-- Tela Inicial Viva: AURA no Centro (Fácil, Prática, Visual) -->
+      <section class="aura-home-workspace" id="auraWorkspace">
+        <div class="aura-home-shell">
+          <div class="aura-hero" id="auraHero">
+            <button type="button" class="aura-hero-orb" id="btnAuraHeroOrb" title="Toque para conversar por voz ao vivo com a AURA">
+              <span class="aura-hero-ring"></span>
+              <img src="/static/cpa-logo.png" alt="AURA" class="aura-hero-logo" onerror="this.style.display='none'" />
+            </button>
+            <div class="aura-hero-copy">
+              <h1 id="auraGreeting">Olá, estou por aqui</h1>
+              <p id="auraStatusLine">Carregando seu dia…</p>
+            </div>
+          </div>
+
+          <!-- 3 Cartões Visuais do Agora -->
+          <div class="aura-pulse-grid" id="auraPulseGrid"></div>
+
+          <!-- Ações Rápidas em 1 Toque -->
+          <div class="aura-quick-bar">
+            <button type="button" class="aura-chip aura-chip-primary" id="qaVoiceLive">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              <span>Falar ao vivo</span>
+            </button>
+            <button type="button" class="aura-chip" id="qaNewMeeting">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+              <span>Nova reunião</span>
+            </button>
+            <label class="aura-chip" for="auraFileInput">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              <span>Foto / Arquivo</span>
+            </label>
+            <button type="button" class="aura-chip" id="qaPlanDay">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+              <span>Organizar meu dia</span>
+            </button>
+          </div>
+
+          <!-- Conversa Viva com Cartões Interativos -->
+          <div class="aura-home-feed" id="auraHomeFeed"></div>
+
+          <!-- Compositor Único Inteligente (Texto, Voz, Foto, Áudio, PDF) -->
+          <form class="aura-home-composer" id="auraHomeForm">
+            <label class="aura-comp-btn" for="auraFileInput" title="Enviar foto pro Ctrl+V, áudio para transcrever ou PDF/planilha">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </label>
+            <input type="file" id="auraFileInput" accept="image/*,audio/*,.pdf,.xlsx,.xlsm,.csv,.md,.txt,.json" hidden />
+
+            <input type="text" id="auraHomeInput" class="aura-comp-input" placeholder="Fale ou escreva o que precisa — eu resolvo pra você…" autocomplete="off" />
+
+            <button type="button" class="aura-comp-btn aura-comp-mic" id="btnAuraHomeVoice" title="Conversar por voz ao vivo com a AURA">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              </svg>
+            </button>
+
+            <button type="submit" class="aura-comp-send" id="btnAuraHomeSend" title="Enviar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      </section>
+
       <!-- Área Central: 2 Colunas Sóbrias (Reunião) -->
-      <section class="workspace" id="meetingWorkspace">
+      <section class="workspace hidden" id="meetingWorkspace">
         <!-- Coluna Esquerda: Documento da Reunião -->
         <div class="pane pane-doc">
           <div class="pane-head">
@@ -436,10 +513,10 @@
 
       <!-- Barra de Navegação Mobile (aparece automaticamente no celular <= 960px) -->
       <nav class="mobile-nav" id="mobileNav">
-        <button class="mobile-nav-btn active" data-mob-view="meetings">Reuniões</button>
+        <button class="mobile-nav-btn active" data-mob-view="aura">AURA</button>
+        <button class="mobile-nav-btn" data-mob-view="meetings">Reuniões</button>
         <button class="mobile-nav-btn" data-mob-view="agenda">Agenda</button>
         <button class="mobile-nav-btn" data-mob-view="sharepoint">SharePoint</button>
-        <button class="mobile-nav-btn mobile-nav-voice" id="btnMobileVoiceLive">Voz AURA</button>
       </nav>
     </main>
   </div>
@@ -862,6 +939,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

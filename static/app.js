@@ -21,8 +21,9 @@ const state = {
   pendingUnlockVaultId: null,
   agenda: [],
   sharepoint: null,
+  auraHome: null,
   clips: [],
-  activeView: "meetings", // meetings | agenda | sharepoint
+  activeView: "aura", // aura | meetings | agenda | sharepoint
   agendaFilter: "upcoming", // upcoming | today | done | all | date
   selectedDate: null,
   calCursor: new Date(),
@@ -205,13 +206,13 @@ async function bootAppData() {
   state.booted = true;
   await loadAppConfig();
   await refreshVaults();
-  await Promise.all([refreshMeetingsList(), refreshAgenda(), refreshSharePoint()]);
+  await Promise.all([refreshMeetingsList(), refreshAgenda(), refreshSharePoint(), refreshAuraHome()]);
 
   if (state.meetings.length > 0) {
-    await selectMeeting(state.meetings[0].id);
-  } else {
-    await createNewMeeting();
+    state.currentMeeting = await api(`/api/meetings/${state.meetings[0].id}`).catch(() => null);
+    if (state.currentMeeting) renderCurrentMeeting();
   }
+  switchMainView("aura");
   setInterval(updateUpcomingReminder, 60000);
   setInterval(() => refreshSharePoint(true), 45000);
 }
@@ -428,7 +429,10 @@ async function selectVault(vaultId) {
   state.activeVaultId = v.id;
   renderVaultSelector();
   await refreshMeetingsList();
-  if (state.meetings.length > 0) {
+  if (state.activeView === "aura") {
+    state.currentMeeting = state.meetings.length > 0 ? await api(`/api/meetings/${state.meetings[0].id}`).catch(() => null) : null;
+    await refreshAuraHome();
+  } else if (state.meetings.length > 0) {
     await selectMeeting(state.meetings[0].id);
   } else {
     state.currentMeeting = null;
@@ -2392,10 +2396,12 @@ function formatDateHeading(iso) {
 
 function switchMainView(view) {
   state.activeView = view;
+  const isAura = view === "aura";
   const isMeetings = view === "meetings";
   const isAgenda = view === "agenda";
   const isSp = view === "sharepoint";
 
+  $("navAura")?.classList.toggle("active", isAura);
   $("navMeetings").classList.toggle("active", isMeetings);
   $("navAgenda").classList.toggle("active", isAgenda);
   $("navSharePoint").classList.toggle("active", isSp);
@@ -2403,25 +2409,243 @@ function switchMainView(view) {
     b.classList.toggle("active", b.dataset.mobView === view);
   });
 
+  $("auraWorkspace")?.classList.toggle("hidden", !isAura);
   $("meetingWorkspace").classList.toggle("hidden", !isMeetings);
   $("agendaWorkspace").classList.toggle("hidden", !isAgenda);
   $("sharepointWorkspace").classList.toggle("hidden", !isSp);
 
+  $("topbarAuraActions")?.classList.toggle("hidden", !isAura);
   $("topbarMeetingActions").classList.toggle("hidden", !isMeetings);
   $("topbarAgendaActions").classList.toggle("hidden", !isAgenda);
   $("topbarSpActions").classList.toggle("hidden", !isSp);
 
   $("meetingTitle").classList.toggle("hidden", !isMeetings);
   $("lensAnchor").classList.toggle("hidden", !isMeetings);
+  $("btnInspectEncryption")?.classList.toggle(
+    "hidden",
+    !isMeetings || !Boolean(state.currentMeeting?.encrypted || getActiveVault()?.encrypted)
+  );
   $("agendaHeaderTitle").classList.toggle("hidden", isMeetings);
+  if (isAura) $("agendaHeaderTitle").textContent = "AURA · Assistente CPA";
   if (isAgenda) $("agendaHeaderTitle").textContent = "Agenda";
   if (isSp) $("agendaHeaderTitle").textContent = "SharePoint · Pasta Sincronizada";
 
-  if (isAgenda) {
+  if (isAura) {
+    refreshAuraHome();
+  } else if (isMeetings && !state.currentMeeting) {
+    if (state.meetings.length > 0) selectMeeting(state.meetings[0].id);
+    else createNewMeeting();
+  } else if (isAgenda) {
     renderCalendar();
     renderAgendaList();
   } else if (isSp) {
     refreshSharePoint();
+  }
+}
+
+// ─── AURA Home (Tela Inicial Viva, Visual e Resolutiva) ──────────────────────
+
+async function refreshAuraHome() {
+  try {
+    const vid = state.activeVaultId || "geral";
+    state.auraHome = await api(`/api/aura/home?vault_id=${encodeURIComponent(vid)}`);
+    renderAuraHome();
+  } catch (err) {
+    // silencia em refresh de fundo
+  }
+}
+
+function renderAuraHome() {
+  const snap = state.auraHome;
+  if (!snap) return;
+
+  if ($("auraGreeting")) $("auraGreeting").textContent = `${snap.greeting}! Como posso ajudar?`;
+  if ($("auraStatusLine")) $("auraStatusLine").textContent = snap.status_line || "Pronta para trabalhar com você.";
+
+  // 3 Cartões Visuais do Agora
+  const grid = $("auraPulseGrid");
+  if (grid) {
+    const ag = snap.next_agenda;
+    const agTitle = ag ? ag.title : "Agenda livre";
+    const agSub = ag
+      ? `${ag.date ? ag.date.split("-").reverse().join("/") : "Sem data"}${ag.time ? " · " + ag.time : ""}`
+      : "Peça para eu agendar algo";
+
+    const lm = snap.latest_meeting;
+    const lmTitle = lm ? lm.title : "Nenhuma reunião ainda";
+    const lmSub = lm
+      ? `${lm.has_minutes ? "Ata pronta" : `${lm.segments_count || 0} falas`} · clique para abrir`
+      : "Clique para iniciar sua primeira sala";
+
+    const v = snap.vault || { name: "Geral CPA", encrypted: false };
+    const spCount = snap.sharepoint_inbox_count || 0;
+    const spTitle = v.name;
+    const spSub = `${v.encrypted ? "AES-256 ativo" : "Cofre aberto"} · ${spCount ? `${spCount} na entrada` : "SharePoint em dia"}`;
+
+    grid.innerHTML = `
+      <button type="button" class="aura-pulse-card tone-amber" id="pulseAgendaCard">
+        <span class="aura-pulse-kicker"><span>Agenda</span><span>${snap.agenda_pending_count || 0}</span></span>
+        <span class="aura-pulse-title">${escapeHtml(agTitle)}</span>
+        <span class="aura-pulse-sub">${escapeHtml(agSub)}</span>
+      </button>
+      <button type="button" class="aura-pulse-card" id="pulseMeetingCard">
+        <span class="aura-pulse-kicker"><span>Última reunião</span><span>${snap.meetings_count || 0}</span></span>
+        <span class="aura-pulse-title">${escapeHtml(lmTitle)}</span>
+        <span class="aura-pulse-sub">${escapeHtml(lmSub)}</span>
+      </button>
+      <button type="button" class="aura-pulse-card tone-green" id="pulseVaultCard">
+        <span class="aura-pulse-kicker"><span>Cofre & SharePoint</span><span>${v.encrypted ? "AES-256" : "OK"}</span></span>
+        <span class="aura-pulse-title">${escapeHtml(spTitle)}</span>
+        <span class="aura-pulse-sub">${escapeHtml(spSub)}</span>
+      </button>
+    `;
+
+    $("pulseAgendaCard")?.addEventListener("click", () => switchMainView("agenda"));
+    $("pulseMeetingCard")?.addEventListener("click", () => {
+      if (lm?.id) selectMeeting(lm.id);
+      else createNewMeeting();
+    });
+    $("pulseVaultCard")?.addEventListener("click", () => switchMainView("sharepoint"));
+  }
+
+  renderAuraHomeFeed(snap.history || []);
+}
+
+function renderAuraHomeFeed(history) {
+  const feed = $("auraHomeFeed");
+  if (!feed) return;
+
+  if (!history.length) {
+    feed.innerHTML = `
+      <div class="aura-empty-welcome">
+        <div><strong>Pode falar ou escrever naturalmente — eu resolvo pra você.</strong></div>
+        <div>Eu crio reuniões, gero atas e fluxogramas, organizo sua agenda, protejo cofres AES-256 e mando fotos direto pro Ctrl+V.</div>
+        <div class="aura-empty-examples">
+          <button type="button" class="aura-example-pill" data-aura-prompt="Vou entrar em reunião agora sobre Qualidade e Processos CPA">Iniciar reunião de Qualidade</button>
+          <button type="button" class="aura-example-pill" data-aura-prompt="Organiza o meu dia e me diz o que está pendente">Organizar meu dia</button>
+          <button type="button" class="aura-example-pill" data-aura-prompt="Me lembra amanhã às 14h de revisar o fluxograma com o chefe">Criar lembrete amanhã 14h</button>
+          <button type="button" class="aura-example-pill" data-aura-prompt="Gera um fluxograma visual da minha última reunião">Fluxograma da última reunião</button>
+        </div>
+      </div>
+    `;
+    feed.querySelectorAll("[data-aura-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => sendAuraHomeMessage(btn.dataset.auraPrompt));
+    });
+    return;
+  }
+
+  feed.innerHTML = "";
+  for (const turn of history) {
+    const wrap = document.createElement("div");
+    wrap.className = `aura-turn ${turn.role === "user" ? "user" : "aura"}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "aura-bubble";
+    bubble.innerHTML = turn.role === "user" ? escapeHtml(turn.text) : renderMarkdown(turn.text || "");
+    wrap.appendChild(bubble);
+
+    if (turn.cards && turn.cards.length) {
+      const cardsEl = document.createElement("div");
+      cardsEl.className = "aura-action-cards";
+      for (const c of turn.cards) {
+        const card = document.createElement("div");
+        card.className = `aura-action-card kind-${escapeHtml(c.kind || "info")}`;
+        card.innerHTML = `
+          ${c.image_url ? `<img class="aura-action-card-img" src="${escapeHtml(c.image_url)}" alt="img" />` : ""}
+          <div class="aura-action-card-body">
+            <div class="aura-action-card-title">${escapeHtml(c.title || "")}</div>
+            <div class="aura-action-card-sub">${escapeHtml(c.subtitle || "")}</div>
+          </div>
+          ${c.cta_label ? `<button type="button" class="btn btn-subtle">${escapeHtml(c.cta_label)}</button>` : ""}
+        `;
+        const ctaBtn = card.querySelector("button");
+        if (ctaBtn && c.cta_action) {
+          ctaBtn.addEventListener("click", () => handleAuraCardAction(c.cta_action, c.cta_target));
+        }
+        cardsEl.appendChild(card);
+      }
+      wrap.appendChild(cardsEl);
+    }
+    feed.appendChild(wrap);
+  }
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function handleAuraCardAction(action, target) {
+  if (action === "open_view") {
+    if (target === "voice") openVoiceLiveModal();
+    else switchMainView(target);
+  } else if (action === "open_meeting" && target) {
+    await selectMeeting(target);
+  } else if (action === "open_meeting_minutes" && target) {
+    await selectMeeting(target);
+    switchLeftTab("minutes");
+  } else if (action === "open_meeting_deliverables" && target) {
+    await selectMeeting(target);
+    switchLeftTab("deliverables");
+  }
+}
+
+async function sendAuraHomeMessage(text) {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return;
+  const sendBtn = $("btnAuraHomeSend");
+  if (sendBtn) sendBtn.disabled = true;
+
+  const currentHist = [...(state.auraHome?.history || []), { role: "user", text: cleaned }, { role: "aura", text: "Pensando e executando…" }];
+  renderAuraHomeFeed(currentHist);
+
+  try {
+    const res = await api("/api/aura/interact", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: cleaned,
+        vault_id: state.activeVaultId || "geral",
+        meeting_id: state.currentMeeting?.id || "",
+      }),
+    });
+    if (state.auraHome) state.auraHome.history = res.history || [];
+    const refreshes = [];
+    if (res.refresh_areas?.includes("agenda")) refreshes.push(refreshAgenda());
+    if (res.refresh_areas?.includes("meetings")) refreshes.push(refreshMeetingsList());
+    if (res.refresh_areas?.includes("sharepoint")) refreshes.push(refreshSharePoint(true));
+    if (res.refresh_areas?.includes("vaults")) refreshes.push(refreshVaults());
+    refreshes.push(refreshAuraHome());
+    await Promise.all(refreshes);
+
+    if (res.auto_nav?.type === "open_view") {
+      if (res.auto_nav.view === "voice") openVoiceLiveModal();
+      else switchMainView(res.auto_nav.view);
+    } else if (res.auto_nav?.type === "open_meeting" && res.auto_nav.id) {
+      await selectMeeting(res.auto_nav.id);
+    }
+  } catch (err) {
+    toast(err.message, "error");
+    renderAuraHomeFeed(state.auraHome?.history || []);
+  } finally {
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
+async function uploadFileToAuraHome(file) {
+  if (!file) return;
+  toast(`Enviando "${file.name}" para a AURA…`, "info");
+  const fd = new FormData();
+  fd.append("file", file);
+  const qs = new URLSearchParams({
+    vault_id: state.activeVaultId || "geral",
+    meeting_id: state.currentMeeting?.id || "",
+  });
+  try {
+    const res = await api(`/api/aura/upload?${qs.toString()}`, { method: "POST", body: fd });
+    state.auraHome = res.snapshot;
+    renderAuraHome();
+    if (res.refresh_areas?.includes("meetings")) await refreshMeetingsList();
+    if (res.refresh_areas?.includes("sharepoint")) await refreshSharePoint(true);
+    toast(`"${file.name}" processado pela AURA!`, "success");
+  } catch (err) {
+    toast(err.message, "error");
   }
 }
 
@@ -3278,6 +3502,35 @@ function bindEvents() {
 
   $("btnInspectEncryption")?.addEventListener("click", inspectCurrentMeetingEncryption);
   $("btnCloseDiskAudit")?.addEventListener("click", () => $("diskAuditModal")?.classList.add("hidden"));
+
+  // Navegação AURA Home & ações rápidas
+  $("navAura")?.addEventListener("click", () => switchMainView("aura"));
+  $("btnAuraHeaderVoice")?.addEventListener("click", openVoiceLiveModal);
+  $("btnAuraHeroOrb")?.addEventListener("click", openVoiceLiveModal);
+  $("qaVoiceLive")?.addEventListener("click", openVoiceLiveModal);
+  $("btnAuraHomeVoice")?.addEventListener("click", openVoiceLiveModal);
+  $("qaNewMeeting")?.addEventListener("click", () => createNewMeeting());
+  $("qaPlanDay")?.addEventListener("click", () =>
+    sendAuraHomeMessage("Organiza o meu dia de forma visual e direta com base na minha agenda e reuniões pendentes.")
+  );
+  $("btnAuraClearChat")?.addEventListener("click", async () => {
+    await api("/api/aura/clear", { method: "POST" });
+    await refreshAuraHome();
+    toast("Conversa da AURA limpa.", "info");
+  });
+  $("auraHomeForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = $("auraHomeInput");
+    const txt = (inp?.value || "").trim();
+    if (!txt) return;
+    inp.value = "";
+    sendAuraHomeMessage(txt);
+  });
+  $("auraFileInput")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) uploadFileToAuraHome(file);
+    e.target.value = "";
+  });
 
   // Assistente de Voz ao Vivo (Gemini 3.8 Live)
   $("btnOpenVoiceLive")?.addEventListener("click", openVoiceLiveModal);
