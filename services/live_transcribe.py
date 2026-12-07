@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable
 from google import genai
 from google.genai import types
 
+from services.usage_tracker import record_audio_usage
+
 
 class GeminiLiveTranscriber:
     """Mantém sessão de streaming PCM 16kHz -> Gemini 3.5 Transcribe Live."""
@@ -24,6 +26,7 @@ class GeminiLiveTranscriber:
         self._queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=200)
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._bytes_sent = 0
 
     async def start(self) -> None:
         if not self.api_key:
@@ -35,6 +38,7 @@ class GeminiLiveTranscriber:
             return
         try:
             self._queue.put_nowait(chunk)
+            self._bytes_sent += len(chunk)
         except asyncio.QueueFull:
             # Descarta o bloco mais antigo para evitar atraso acumulado
             try:
@@ -54,6 +58,9 @@ class GeminiLiveTranscriber:
                 await asyncio.wait_for(self._task, timeout=5.0)
             except Exception:
                 self._task.cancel()
+        if self._bytes_sent > 0:
+            record_audio_usage(model=self.model, feature="Transcrição ao Vivo", audio_in_sec=self._bytes_sent / 32000.0)
+            self._bytes_sent = 0
 
     async def _emit(self, payload: dict) -> None:
         if self.on_event:

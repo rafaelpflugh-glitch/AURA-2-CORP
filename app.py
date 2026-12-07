@@ -61,6 +61,7 @@ from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.radar import get_radar_snapshot, toggle_radar_item
+from services.usage_tracker import get_usage_summary, reset_usage
 from services.vision_reader import analyze_image_bytes
 from services.sharepoint_hub import (
     CLIPS_DIR,
@@ -509,6 +510,16 @@ async def get_config() -> dict[str, Any]:
     data["gemini_api_key"] = ""
     data["claude_api_key"] = ""
     return data
+
+
+@app.get("/api/usage")
+async def api_usage_summary() -> dict[str, Any]:
+    return get_usage_summary()
+
+
+@app.post("/api/usage/reset")
+async def api_usage_reset() -> dict[str, Any]:
+    return reset_usage()
 
 
 @app.post("/api/config")

@@ -10,6 +10,7 @@ from typing import Any
 from google import genai
 
 from providers.base import AIProvider
+from services.usage_tracker import extract_interaction_tokens, record_audio_usage, record_token_usage
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -84,7 +85,10 @@ class GeminiProvider(AIProvider):
             if gen_cfg:
                 kwargs["generation_config"] = gen_cfg
             interaction = client.interactions.create(**kwargs)
-            return (interaction.output_text or "").strip()
+            text_out = (interaction.output_text or "").strip()
+            in_tok, out_tok = extract_interaction_tokens(interaction, len(prompt) + len(system_instruction), len(text_out))
+            record_token_usage(model=target_model, feature="Chat / Atas / IA", input_tokens=in_tok, output_tokens=out_tok)
+            return text_out
 
         try:
             return await asyncio.to_thread(_call, model)
@@ -125,7 +129,10 @@ class GeminiProvider(AIProvider):
             if gen_cfg:
                 kwargs["generation_config"] = gen_cfg
             interaction = client.interactions.create(**kwargs)
-            return _extract_json(interaction.output_text or "{}")
+            raw_out = interaction.output_text or "{}"
+            in_tok, out_tok = extract_interaction_tokens(interaction, len(json_prompt) + len(system_instruction), len(raw_out))
+            record_token_usage(model=target_model, feature="Análise / Entregáveis", input_tokens=in_tok, output_tokens=out_tok)
+            return _extract_json(raw_out)
 
         try:
             return await asyncio.to_thread(_call, model)

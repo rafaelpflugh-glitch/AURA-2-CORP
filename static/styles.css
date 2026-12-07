@@ -2411,6 +2411,78 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   .radar-item { flex-wrap: wrap; }
 }
 
+/* Painel discreto de consumo/custos da API dentro de Configurações */
+.cfg-usage-details {
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 8px 12px;
+}
+
+.cfg-usage-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cfg-usage-details > summary::-webkit-details-marker { display: none; }
+.cfg-usage-details > summary::after { content: "▸"; font-size: 11px; color: var(--text-3); }
+.cfg-usage-details[open] > summary::after { content: "▾"; }
+.cfg-usage-details[open] > summary { color: var(--text-2); margin-bottom: 10px; }
+
+.cfg-usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.usage-stat {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.usage-stat-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.usage-stat-lbl {
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.usage-feat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.usage-feat-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-2);
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.05));
+}
+
 /* Assistente de Voz ao Vivo (Gemini 3.8 Live) */
 .voice-launch-btn {
   border-color: rgba(31, 123, 196, 0.35);

@@ -2443,7 +2443,66 @@ function syncProviderPanels() {
   $("panelOpenAI").classList.toggle("hidden", p !== "openai_compat");
 }
 
+async function refreshApiUsagePanel() {
+  const body = $("cfgUsageBody");
+  if (!body) return;
+  try {
+    const u = await api("/api/usage");
+    const m = u.month || {};
+    const a = u.all_time || {};
+    const feats = Object.entries(m.by_feature || {});
+    const featHtml = feats.length
+      ? `<div class="usage-feat-list">${feats
+          .map(([k, v]) => {
+            const brl = ((v.cost_usd || 0) * (u.usd_to_brl || 5.8)).toFixed(2).replace(".", ",");
+            return `<div class="usage-feat-row"><span>${escapeHtml(k)} (${v.calls || 0}×)</span><strong>~R$ ${brl}</strong></div>`;
+          })
+          .join("")}</div>`
+      : `<div class="meta-subtle">Nenhuma chamada registrada ainda neste mês.</div>`;
+
+    const fmtBrl = (val) => Number(val || 0).toFixed(2).replace(".", ",");
+    const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0));
+
+    body.innerHTML = `
+      <div class="meta-subtle">
+        No <strong>Free Tier</strong> (sem cartão no Google AI Studio) o valor cobrado é <strong>R$ 0,00</strong>.
+        Os números abaixo simulam o custo real no <em>Paid Tier</em> corporativo (US$ 1 ≈ R$ ${(u.usd_to_brl || 5.8).toFixed(2)}).
+      </div>
+      <div class="usage-grid">
+        <div class="usage-stat">
+          <div class="usage-stat-val">R$ ${fmtBrl(m.cost_brl)}</div>
+          <div class="usage-stat-lbl">Mês (${escapeHtml(u.month_label || "")}) · US$ ${(m.cost_usd || 0).toFixed(4)}</div>
+        </div>
+        <div class="usage-stat">
+          <div class="usage-stat-val">${m.calls || 0}</div>
+          <div class="usage-stat-lbl">Chamadas · ${fmtTok((m.input_tokens || 0) + (m.output_tokens || 0))} tokens</div>
+        </div>
+        <div class="usage-stat">
+          <div class="usage-stat-val">${m.audio_min || 0} min</div>
+          <div class="usage-stat-lbl">Áudio/Voz · Total geral R$ ${fmtBrl(a.cost_brl)}</div>
+        </div>
+      </div>
+      ${featHtml}
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn-link" id="btnRefreshUsage">Atualizar</button>
+        <button type="button" class="btn-link" id="btnResetUsage">Zerar contador</button>
+      </div>
+    `;
+    $("btnRefreshUsage")?.addEventListener("click", refreshApiUsagePanel);
+    $("btnResetUsage")?.addEventListener("click", async () => {
+      if (!confirm("Zerar o histórico local de consumo estimado da API?")) return;
+      await api("/api/usage/reset", { method: "POST" });
+      await refreshApiUsagePanel();
+      toast("Contador de consumo zerado.", "info");
+    });
+  } catch (err) {
+    body.innerHTML = `<span class="meta-subtle">${escapeHtml(err.message)}</span>`;
+  }
+}
+
 async function openSettingsModal() {
+  const details = $("cfgUsageDetails");
+  if (details) details.open = false;
   const cfg = await api("/api/config");
   state.config = cfg;
 
@@ -3994,6 +4053,11 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (file) uploadFileToAuraHome(file);
     e.target.value = "";
+  });
+
+  // Painel discreto de consumo de API (só carrega quando o usuário abrir o bloco dentro de Configurações)
+  $("cfgUsageDetails")?.addEventListener("toggle", (e) => {
+    if (e.target.open) refreshApiUsagePanel();
   });
 
   // Radar de Pendências & Cérebro CPA

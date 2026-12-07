@@ -14,6 +14,7 @@ from config import AppConfig
 from services.knowledge_base import search_knowledge_chunks
 from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip
+from services.usage_tracker import record_audio_usage
 from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked
 from storage import (
     create_agenda_item,
@@ -194,6 +195,8 @@ class GeminiLiveVoiceAssistant:
         self._in_queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue(maxsize=250)
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._bytes_in = 0
+        self._bytes_out = 0
 
     async def start(self) -> None:
         if not self.cfg.gemini_api_key:
@@ -236,6 +239,16 @@ class GeminiLiveVoiceAssistant:
                 await asyncio.wait_for(self._task, timeout=4.0)
             except Exception:
                 self._task.cancel()
+        # PCM16 16kHz in = 32000 B/s; PCM16 24kHz out = 48000 B/s
+        if self._bytes_in > 0 or self._bytes_out > 0:
+            record_audio_usage(
+                model=VOICE_LIVE_MODEL,
+                feature="Voz ao Vivo",
+                audio_in_sec=self._bytes_in / 32000.0,
+                audio_out_sec=self._bytes_out / 48000.0,
+            )
+            self._bytes_in = 0
+            self._bytes_out = 0
 
     def _execute_tool(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """Executa uma ferramenta corporativa localmente e retorna (tool_result, ui_action_event)."""
@@ -436,6 +449,7 @@ class GeminiLiveVoiceAssistant:
                 break
             kind, payload = item
             if kind == "audio":
+                self._bytes_in += len(payload)
                 await session.send_realtime_input(
                     audio=types.Blob(data=payload, mime_type="audio/pcm;rate=16000")
                 )
@@ -492,6 +506,7 @@ class GeminiLiveVoiceAssistant:
                 if sc.model_turn and sc.model_turn.parts:
                     for part in sc.model_turn.parts:
                         if part.inline_data and part.inline_data.data:
+                            self._bytes_out += len(part.inline_data.data)
                             await self.on_audio(part.inline_data.data)
 
                 if sc.turn_complete:

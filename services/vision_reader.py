@@ -12,6 +12,7 @@ from typing import Any
 from google import genai
 
 from config import AppConfig
+from services.usage_tracker import extract_interaction_tokens, record_token_usage
 
 
 def _extract_json_obj(text: str) -> dict[str, Any]:
@@ -99,7 +100,10 @@ async def analyze_image_bytes(
         elif model.lower().startswith("gemini-4-"):
             kwargs["generation_config"] = {"thinking_level": "low"}
         interaction = client.interactions.create(**kwargs)
-        return _extract_json_obj(interaction.output_text or "{}")
+        out_txt = interaction.output_text or "{}"
+        in_tok, out_tok = extract_interaction_tokens(interaction, len(prompt) + 600, len(out_txt))
+        record_token_usage(model=model, feature="Visão / Fotos", input_tokens=in_tok, output_tokens=out_tok)
+        return _extract_json_obj(out_txt)
 
     result = await asyncio.to_thread(_call)
     result.setdefault("category", "geral")
