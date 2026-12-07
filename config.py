@@ -93,6 +93,8 @@ def load_config() -> AppConfig:
         cfg.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
     if not cfg.claude_api_key:
         cfg.claude_api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not cfg.sharepoint_folder:
+        cfg.sharepoint_folder = os.getenv("AURA_SHAREPOINT_FOLDER", "")
 
     return cfg
 

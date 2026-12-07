@@ -1,0 +1,16 @@
+services:
+  aura-2-corp:
+    build: .
+    container_name: aura-2-corp
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8790}:8790"
+    env_file:
+      - .env
+    environment:
+      - AURA_HEADLESS=1
+      - PORT=8790
+    volumes:
+      - ./data:/app/data
+      # Opcional: monte aqui a pasta compartilhada do servidor / Nextcloud da CPA
+      # - /srv/cpa_sharepoint/00_AURA_Reunioes:/app/sharepoint

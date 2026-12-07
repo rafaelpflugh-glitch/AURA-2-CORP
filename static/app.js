@@ -43,6 +43,9 @@ const state = {
   segmentsAtLastAnalysis: 0,
   analyzing: false,
   transcriptFilter: "",
+  authEnabled: false,
+  booted: false,
+  deferredInstallPrompt: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +94,10 @@ function setStatus(text, mode = "idle") {
 async function api(path, options = {}) {
   const resp = await fetch(path, options);
   const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401 && data.auth_required) {
+    showLoginOverlay();
+    throw new Error(data.detail || "Sessão expirada. Faça login novamente.");
+  }
   if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
   return data;
 }
@@ -147,11 +154,52 @@ function renderMarkdown(md) {
   return html;
 }
 
-// ─── Inicialização ───────────────────────────────────────────────────────────
+// ─── Inicialização, PWA & Autenticação Opcional ─────────────────────────────
 
-async function init() {
-  initTooltips();
-  bindEvents();
+function initPwa() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    const btn = $("btnInstallPwa");
+    if (btn) btn.classList.remove("hidden");
+  });
+  window.addEventListener("appinstalled", () => {
+    state.deferredInstallPrompt = null;
+    const btn = $("btnInstallPwa");
+    if (btn) btn.classList.add("hidden");
+    toast("AURA 2 CORP instalado como aplicativo!", "success");
+  });
+}
+
+function showLoginOverlay(msg = "") {
+  const overlay = $("loginOverlay");
+  const errEl = $("loginError");
+  if (!overlay) return;
+  if (msg) {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.classList.add("hidden");
+  }
+  overlay.classList.remove("hidden");
+  setTimeout(() => $("loginPassword")?.focus(), 60);
+}
+
+function hideLoginOverlay() {
+  const overlay = $("loginOverlay");
+  if (overlay) overlay.classList.add("hidden");
+  const errEl = $("loginError");
+  if (errEl) errEl.classList.add("hidden");
+  const pwd = $("loginPassword");
+  if (pwd) pwd.value = "";
+}
+
+async function bootAppData() {
+  if (state.booted) return;
+  state.booted = true;
   await loadAppConfig();
   await Promise.all([refreshMeetingsList(), refreshAgenda(), refreshSharePoint()]);
 
@@ -162,6 +210,54 @@ async function init() {
   }
   setInterval(updateUpcomingReminder, 60000);
   setInterval(() => refreshSharePoint(true), 45000);
+}
+
+async function init() {
+  initPwa();
+  initTooltips();
+  bindEvents();
+
+  const loginForm = $("loginForm");
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pwd = ($("loginPassword")?.value || "").trim();
+      if (!pwd) return;
+      const btn = $("btnLoginSubmit");
+      if (btn) btn.disabled = true;
+      try {
+        await api("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: pwd }),
+        });
+        hideLoginOverlay();
+        $("btnLogout")?.classList.remove("hidden");
+        await bootAppData();
+        toast("Acesso liberado.", "success");
+      } catch (err) {
+        showLoginOverlay(err.message || "Senha incorreta.");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  try {
+    const auth = await api("/api/auth/status");
+    state.authEnabled = Boolean(auth.auth_enabled);
+    if (state.authEnabled && !auth.authenticated) {
+      showLoginOverlay();
+      return;
+    }
+    if (state.authEnabled) {
+      $("btnLogout")?.classList.remove("hidden");
+    }
+  } catch {
+    // segue fluxo normal se offline
+  }
+
+  await bootAppData();
 }
 
 // ─── Tooltips discretos ao passar o mouse ────────────────────────────────────
@@ -1639,6 +1735,19 @@ async function openMobileModal() {
     const info = await api("/api/network/mobile");
     $("mobileQrContainer").innerHTML = info.qr_svg || "<p>QR indisponível</p>";
     $("mobileUrlText").textContent = info.url;
+    const hint = $("mobileHintText");
+    if (hint) {
+      if (info.server_mode) {
+        hint.innerHTML =
+          "1. Aponte a câmera do celular para o QR Code acima (funciona no <strong>4G ou qualquer Wi-Fi</strong>).<br />" +
+          "2. No Chrome/Safari, toque em <strong>Adicionar à tela inicial</strong> para instalar como app (PWA) com microfone direto.";
+      } else {
+        hint.innerHTML =
+          "1. Conecte o celular no <strong>mesmo Wi-Fi</strong> do PC.<br />" +
+          "2. Leia o QR Code acima. Na 1ª vez, aceite o certificado local (<em>Avançado → Continuar</em>).<br />" +
+          "3. Se ficar carregando, rode 1 vez <code>liberar_celular.bat</code> como Administrador.";
+      }
+    }
     $("mobileModal").classList.remove("hidden");
   } catch (err) {
     toast(err.message, "error");
@@ -2471,6 +2580,25 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (file) sendClipImage(file);
     e.target.value = "";
+  });
+
+  // PWA Install & Logout
+  $("btnInstallPwa")?.addEventListener("click", async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    await state.deferredInstallPrompt.userChoice.catch(() => {});
+    state.deferredInstallPrompt = null;
+    $("btnInstallPwa")?.classList.add("hidden");
+  });
+  $("btnLogout")?.addEventListener("click", async () => {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      state.booted = false;
+      $("btnLogout")?.classList.add("hidden");
+      showLoginOverlay();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 
   // SharePoint Hub

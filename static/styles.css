@@ -1381,10 +1381,87 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 .flow-node.flow-active { border-color: rgba(31, 123, 196, 0.45); background: rgba(31, 123, 196, 0.1); color: #cbe5fa; }
 .flow-arrow { color: var(--text-3); font-size: 12px; flex-shrink: 0; }
 
+/* Tela de Login Corporativa (opcional via AURA_ACCESS_PASSWORD) */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 25%, rgba(31, 123, 196, 0.12), rgba(13, 15, 19, 0.97) 65%);
+  backdrop-filter: blur(8px);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 370px;
+  padding: 28px 24px 22px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.login-logo {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  border-radius: 7px;
+}
+
+.login-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.login-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.login-submit {
+  width: 100%;
+  justify-content: center;
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+
+.login-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 12.5px;
+}
+
+.login-foot {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 /* Impressão limpa em PDF da Ata */
 @media print {
   html, body { background: #fff !important; color: #111 !important; height: auto !important; overflow: visible !important; }
-  .sidebar, .topbar, .pane-copilot, .pane-head, .inline-composer, .modal-backdrop, .toast-stack { display: none !important; }
+  .sidebar, .topbar, .pane-copilot, .pane-head, .inline-composer, .modal-backdrop, .toast-stack, .login-overlay { display: none !important; }
   .layout, .main, .workspace, .pane-doc, .pane-content.active, .scroll-area {
     display: block !important; position: static !important; overflow: visible !important; height: auto !important; border: none !important; padding: 0 !important;
   }

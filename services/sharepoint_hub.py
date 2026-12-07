@@ -277,8 +277,13 @@ def save_deliverable_to_sharepoint(
     return saved
 
 
+IS_WINDOWS = os.name == "nt"
+
+
 def pick_windows_folder(initial_dir: str = "") -> str:
     """Abre o seletor nativo de pastas do Windows para escolher a pasta do SharePoint/OneDrive."""
+    if not IS_WINDOWS:
+        raise RuntimeError("Seletor de pasta local disponível apenas rodando no PC Windows. Em servidor/nuvem, digite o caminho montado.")
     script = (
         "Add-Type -AssemblyName System.Windows.Forms; "
         "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
@@ -300,6 +305,8 @@ def pick_windows_folder(initial_dir: str = "") -> str:
 
 
 def open_in_explorer(target_path: str) -> None:
+    if not IS_WINDOWS:
+        raise RuntimeError("Abrir no Windows Explorer está disponível apenas rodando localmente no PC Windows.")
     p = Path(target_path).expanduser()
     if not p.exists():
         raise FileNotFoundError("Pasta ou arquivo não encontrado.")
@@ -310,6 +317,8 @@ def open_in_explorer(target_path: str) -> None:
 
 def copy_text_to_windows_clipboard(text: str) -> None:
     """Coloca texto UTF-8 diretamente na Área de Transferência (Ctrl+V) do Windows."""
+    if not IS_WINDOWS:
+        raise RuntimeError("Ctrl+V automático no host requer execução local no PC Windows. Use o botão Copiar no navegador.")
     script = (
         "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
         "$t = [Console]::In.ReadToEnd(); "
@@ -328,6 +337,8 @@ def copy_text_to_windows_clipboard(text: str) -> None:
 
 def copy_image_to_windows_clipboard(image_path: Path) -> None:
     """Coloca uma imagem diretamente na Área de Transferência (Ctrl+V) do Windows."""
+    if not IS_WINDOWS:
+        raise RuntimeError("Ctrl+V automático de imagem no host requer execução local no PC Windows. Abra a imagem e copie pelo navegador.")
     safe_path = str(image_path.resolve()).replace("'", "''")
     script = (
         "Add-Type -AssemblyName System.Windows.Forms; "
@@ -375,12 +386,15 @@ def add_text_clip(text: str, *, auto_copy: bool = True) -> dict[str, Any]:
     cleaned = text.strip()
     if not cleaned:
         raise ValueError("Texto vazio.")
-    if auto_copy:
+    copied = False
+    if auto_copy and IS_WINDOWS:
         copy_text_to_windows_clipboard(cleaned)
+        copied = True
     clip = {
         "id": f"clip_{uuid.uuid4().hex[:8]}",
         "kind": "text",
         "text": cleaned,
+        "copied_to_pc": copied,
         "created_at": datetime.now().strftime("%d/%m %H:%M"),
     }
     items = _load_clips()
@@ -410,8 +424,10 @@ def add_image_clip(filename: str, content: bytes, *, auto_copy: bool = True, mir
         except Exception:
             pass
 
-    if auto_copy:
+    copied = False
+    if auto_copy and IS_WINDOWS:
         copy_image_to_windows_clipboard(stored_path)
+        copied = True
 
     clip = {
         "id": clip_id,
@@ -419,6 +435,7 @@ def add_image_clip(filename: str, content: bytes, *, auto_copy: bool = True, mir
         "filename": filename or stored_name,
         "stored_name": stored_name,
         "size": _human_size(len(content)),
+        "copied_to_pc": copied,
         "created_at": datetime.now().strftime("%d/%m %H:%M"),
     }
     items = _load_clips()

@@ -15,13 +15,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import ensure_dirs, load_config, mask_secret, save_config
 from providers.gemini_provider import GeminiProvider
+from services.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    check_rate_limit,
+    clear_failed_attempts,
+    create_session_token,
+    is_auth_enabled,
+    is_https_request,
+    is_request_authenticated,
+    record_failed_attempt,
+    verify_password,
+)
 from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
 from services.copilot_engine import (
     MEETING_LENSES,
@@ -99,11 +111,37 @@ except TypeError:
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+def _is_server_mode() -> bool:
+    return (
+        os.getenv("AURA_HEADLESS", "0") == "1"
+        or os.getenv("AURA_SERVER_MODE", "0") == "1"
+        or bool(os.getenv("RENDER", "").strip())
+    )
+
+
+_PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/logout",
+}
+
+
 @app.middleware("http")
-async def disable_static_cache(request, call_next):
+async def auth_and_cache_middleware(request: Request, call_next):
+    path = request.url.path
+    if is_auth_enabled() and path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
+        if not is_request_authenticated(request):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Autenticação necessária.", "auth_required": True},
+            )
+
     response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
+    if path in {"/", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    if path == "/sw.js":
+        response.headers["Service-Worker-Allowed"] = "/"
     return response
 
 
@@ -241,15 +279,86 @@ class QuickClipTextRequest(BaseModel):
     auto_copy: bool = True
 
 
-# ─── Rotas Base & Rede ───────────────────────────────────────────────────────
+class LoginRequest(BaseModel):
+    password: str
+
+
+# ─── Rotas Base, PWA, Autenticação & Rede ────────────────────────────────────
 
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/manifest.webmanifest")
+async def pwa_manifest() -> FileResponse:
+    return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def pwa_service_worker() -> FileResponse:
+    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+
+
+@app.get("/api/auth/status")
+async def api_auth_status(request: Request) -> dict[str, Any]:
+    return {
+        "auth_enabled": is_auth_enabled(),
+        "authenticated": is_request_authenticated(request),
+        "server_mode": _is_server_mode(),
+        "is_windows": os.name == "nt",
+    }
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(req: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    if not is_auth_enabled():
+        return {"authenticated": True, "auth_enabled": False}
+
+    client_ip = (
+        (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+    allowed, retry_after = check_rate_limit(client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Muitas tentativas incorretas. Aguarde {retry_after}s para tentar novamente.",
+        )
+
+    if not verify_password(req.password):
+        record_failed_attempt(client_ip)
+        raise HTTPException(status_code=401, detail="Senha incorreta.")
+
+    clear_failed_attempts(client_ip)
+    token = create_session_token()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        path="/",
+    )
+    return {"authenticated": True, "auth_enabled": True}
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(response: Response) -> dict[str, Any]:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"authenticated": False, "auth_enabled": is_auth_enabled()}
+
+
 @app.get("/api/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
+    auth_on = is_auth_enabled()
+    if auth_on and not is_request_authenticated(request):
+        return {
+            "status": "ok",
+            "auth_enabled": True,
+            "server_mode": _is_server_mode(),
+        }
     cfg = load_config()
     return {
         "status": "ok",
@@ -258,6 +367,8 @@ async def health() -> dict[str, Any]:
         "has_claude_key": bool(cfg.claude_api_key),
         "privacy_shield_enabled": cfg.privacy_shield_enabled,
         "https_active": RUNTIME_NETWORK["https_port"] is not None,
+        "auth_enabled": auth_on,
+        "server_mode": _is_server_mode(),
     }
 
 
@@ -267,13 +378,23 @@ async def api_lenses() -> list[dict[str, str]]:
 
 
 @app.get("/api/network/mobile")
-async def api_mobile_connect() -> dict[str, Any]:
+async def api_mobile_connect(request: Request) -> dict[str, Any]:
+    public_url = os.getenv("AURA_PUBLIC_URL", "").strip().rstrip("/")
+    server_mode = _is_server_mode()
     lan_ip = get_lan_ip()
     RUNTIME_NETWORK["lan_ip"] = lan_ip
     https_port = RUNTIME_NETWORK.get("https_port")
     http_port = RUNTIME_NETWORK.get("http_port", 8790)
 
-    if https_port:
+    if public_url:
+        url = public_url
+        protocol = "https" if public_url.startswith("https://") else "http"
+    elif server_mode:
+        proto = "https" if is_https_request(request) else request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or f"{lan_ip}:{http_port}"
+        url = f"{proto}://{host}".rstrip("/")
+        protocol = proto
+    elif https_port:
         url = f"https://{lan_ip}:{https_port}"
         protocol = "https"
     else:
@@ -292,6 +413,7 @@ async def api_mobile_connect() -> dict[str, Any]:
         "protocol": protocol,
         "https_port": https_port,
         "http_port": http_port,
+        "server_mode": server_mode or bool(public_url),
         "qr_svg": qr_svg,
     }
 
@@ -519,6 +641,9 @@ async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dic
 
 @app.websocket("/ws/live-transcribe/{meeting_id}")
 async def ws_live_transcribe(websocket: WebSocket, meeting_id: str) -> None:
+    if is_auth_enabled() and not is_request_authenticated(websocket):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
     await websocket.accept()
     meeting = load_meeting(meeting_id)
     if not meeting:
@@ -1098,7 +1223,7 @@ async def api_list_clips() -> list[dict[str, Any]]:
 async def api_clip_text(req: QuickClipTextRequest) -> dict[str, Any]:
     try:
         clip = await asyncio.to_thread(add_text_clip, req.text, auto_copy=req.auto_copy)
-        return {"clip": clip, "copied_to_pc": req.auto_copy}
+        return {"clip": clip, "copied_to_pc": bool(clip.get("copied_to_pc"))}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -1119,7 +1244,7 @@ async def api_clip_image(file: UploadFile = File(...)) -> dict[str, Any]:
             auto_copy=True,
             mirror_sp_root=cfg.sharepoint_folder,
         )
-        return {"clip": clip, "copied_to_pc": True}
+        return {"clip": clip, "copied_to_pc": bool(clip.get("copied_to_pc"))}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Falha ao enviar imagem para Ctrl+V: {exc}") from exc
 
@@ -1170,47 +1295,71 @@ async def _serve_all() -> None:
     import uvicorn
 
     cfg = load_config()
+    server_mode = _is_server_mode()
     requested = int(os.getenv("PORT", "8790"))
-    http_port = _find_free_port(requested, host="127.0.0.1")
-    RUNTIME_NETWORK["http_port"] = http_port
     RUNTIME_NETWORK["lan_ip"] = get_lan_ip()
 
     servers: list[uvicorn.Server] = []
-    http_cfg = uvicorn.Config(app, host="127.0.0.1", port=http_port, log_level="warning")
-    servers.append(uvicorn.Server(http_cfg))
-
     https_url = None
-    if cfg.mobile_https_enabled and os.getenv("DISABLE_HTTPS", "0") != "1":
-        certs = ensure_local_https_cert()
-        if certs:
-            cert_file, key_file = certs
-            https_port = _find_free_port(http_port + 1, host="0.0.0.0")
-            RUNTIME_NETWORK["https_port"] = https_port
-            https_cfg = uvicorn.Config(
-                app,
-                host="0.0.0.0",
-                port=https_port,
-                ssl_certfile=str(cert_file),
-                ssl_keyfile=str(key_file),
-                log_level="warning",
-            )
-            servers.append(uvicorn.Server(https_cfg))
-            https_url = f"https://{RUNTIME_NETWORK['lan_ip']}:{https_port}"
 
-    pc_url = f"http://127.0.0.1:{http_port}"
-    print("\n===================================================")
-    print(f"  AURA Corporativo (PC):      {pc_url}")
-    if https_url:
-        print(f"  AURA Corporativo (Celular): {https_url}")
-    print("  (Mantenha esta janela aberta enquanto usar o app)")
-    print("===================================================\n", flush=True)
+    if server_mode:
+        # Modo Servidor / Docker / Nuvem (Render, Servidor TI CPA com Nginx/Caddy)
+        RUNTIME_NETWORK["http_port"] = requested
+        RUNTIME_NETWORK["https_port"] = None
+        srv_cfg = uvicorn.Config(
+            app,
+            host="0.0.0.0",
+            port=requested,
+            proxy_headers=True,
+            forwarded_allow_ips="*",
+            log_level="info",
+        )
+        servers.append(uvicorn.Server(srv_cfg))
+        auth_label = "ATIVA (AURA_ACCESS_PASSWORD)" if is_auth_enabled() else "desativada (defina AURA_ACCESS_PASSWORD)"
+        print("\n===================================================")
+        print(f"  AURA 2 CORP — Modo Servidor: http://0.0.0.0:{requested}")
+        print(f"  Proteção por Login:          {auth_label}")
+        print("===================================================\n", flush=True)
+    else:
+        # Modo Piloto Local no PC (HTTP PC + HTTPS LAN para celular)
+        http_port = _find_free_port(requested, host="127.0.0.1")
+        RUNTIME_NETWORK["http_port"] = http_port
+        http_cfg = uvicorn.Config(app, host="127.0.0.1", port=http_port, log_level="warning")
+        servers.append(uvicorn.Server(http_cfg))
 
-    if os.getenv("NO_BROWSER", "0") != "1":
-        def _open_browser() -> None:
-            time.sleep(1.4)
-            webbrowser.open(pc_url)
+        if cfg.mobile_https_enabled and os.getenv("DISABLE_HTTPS", "0") != "1":
+            certs = ensure_local_https_cert()
+            if certs:
+                cert_file, key_file = certs
+                https_port = _find_free_port(http_port + 1, host="0.0.0.0")
+                RUNTIME_NETWORK["https_port"] = https_port
+                https_cfg = uvicorn.Config(
+                    app,
+                    host="0.0.0.0",
+                    port=https_port,
+                    ssl_certfile=str(cert_file),
+                    ssl_keyfile=str(key_file),
+                    log_level="warning",
+                )
+                servers.append(uvicorn.Server(https_cfg))
+                https_url = f"https://{RUNTIME_NETWORK['lan_ip']}:{https_port}"
 
-        threading.Thread(target=_open_browser, daemon=True).start()
+        pc_url = f"http://127.0.0.1:{http_port}"
+        print("\n===================================================")
+        print(f"  AURA Corporativo (PC):      {pc_url}")
+        if https_url:
+            print(f"  AURA Corporativo (Celular): {https_url}")
+        if is_auth_enabled():
+            print("  Proteção por Login:         ATIVA")
+        print("  (Mantenha esta janela aberta enquanto usar o app)")
+        print("===================================================\n", flush=True)
+
+        if os.getenv("NO_BROWSER", "0") != "1":
+            def _open_browser() -> None:
+                time.sleep(1.4)
+                webbrowser.open(pc_url)
+
+            threading.Thread(target=_open_browser, daemon=True).start()
 
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(run_auto_flow_watcher(stop_event))

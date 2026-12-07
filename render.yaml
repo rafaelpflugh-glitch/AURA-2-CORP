@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: aura-2-corp-cpa
+    runtime: docker
+    plan: free
+    region: ohio
+    healthCheckPath: /api/health
+    envVars:
+      - key: AURA_HEADLESS
+        value: "1"
+      - key: AURA_ACCESS_PASSWORD
+        sync: false
+      - key: AURA_SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
