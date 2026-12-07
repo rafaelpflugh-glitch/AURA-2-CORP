@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AURA Corporativo · CPA</title>
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -315,12 +315,23 @@
         <div class="sp-banner" id="spBanner">
           <div class="sp-banner-info">
             <span class="sp-path" id="spPathLabel">Nenhuma pasta conectada</span>
-            <span class="meta-subtle" id="spPathHint">Selecione sua pasta sincronizada do SharePoint/OneDrive para trocar áudios do celular e organizar atas automaticamente.</span>
+            <span class="meta-subtle" id="spPathHint">Selecione sua pasta sincronizada do SharePoint/OneDrive para trocar áudios, imagens e atas.</span>
           </div>
           <label class="sp-autosave" data-tip="Salva automaticamente toda Ata gerada dentro de 02_Atas/Ano-Mês no SharePoint">
             <input type="checkbox" id="chkSpAutoSave" checked />
             <span>Auto-salvar Atas</span>
           </label>
+        </div>
+
+        <!-- Ponte Rápida Celular ↔ PC (Texto & Imagem direto pro Ctrl + V) -->
+        <div class="clip-bridge">
+          <form class="clip-bridge-form" id="clipTextForm">
+            <input type="text" id="clipTextInput" class="composer-input" placeholder="Enviar texto direto pro Ctrl + V do PC…" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="btnClipSendText" data-tip="Envia o texto direto para o Ctrl + V do PC">Enviar Ctrl+V</button>
+            <label class="btn btn-subtle" for="clipImageInput" data-tip="Tirar foto ou escolher imagem para jogar direto no Ctrl + V do PC">Imagem → Ctrl+V</label>
+            <input type="file" id="clipImageInput" accept="image/*" hidden />
+          </form>
+          <div class="clip-strip hidden" id="clipStrip"></div>
         </div>
 
         <div class="sp-grid">
@@ -332,6 +343,13 @@
           </div>
         </div>
       </section>
+
+      <!-- Barra de Navegação Mobile (aparece automaticamente no celular <= 960px) -->
+      <nav class="mobile-nav" id="mobileNav">
+        <button class="mobile-nav-btn active" data-mob-view="meetings">Reuniões</button>
+        <button class="mobile-nav-btn" data-mob-view="agenda">Agenda</button>
+        <button class="mobile-nav-btn" data-mob-view="sharepoint">SharePoint</button>
+      </nav>
     </main>
   </div>
 
@@ -589,6 +607,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

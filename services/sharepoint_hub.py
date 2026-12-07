@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from config import DATA_DIR, ensure_dirs
+
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".webm", ".aac", ".flac", ".opus", ".mp4"}
 DOC_EXTS = {".pdf", ".xlsx", ".xlsm", ".csv", ".md", ".txt", ".json"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+
+CLIPS_FILE = DATA_DIR / "quick_clips.json"
+CLIPS_DIR = DATA_DIR / "clips"
 
 SUBFOLDERS = {
     "inbox": "01_Entrada_Celular",
@@ -40,6 +48,8 @@ def _file_kind(path: Path) -> str:
     ext = path.suffix.lower()
     if ext in AUDIO_EXTS:
         return "audio"
+    if ext in IMAGE_EXTS:
+        return "image"
     if ext in DOC_EXTS:
         return "document"
     return "other"
@@ -127,7 +137,7 @@ def scan_sharepoint(root_path: str) -> dict[str, Any]:
             if key in seen_paths:
                 continue
             kind = _file_kind(p)
-            if kind in {"audio", "document"}:
+            if kind in {"audio", "document", "image"}:
                 seen_paths.add(key)
                 inbox.append(_entry(p, root))
     inbox.sort(key=lambda x: x["_mtime"], reverse=True)
@@ -294,3 +304,162 @@ def open_in_explorer(target_path: str) -> None:
     if not p.exists():
         raise FileNotFoundError("Pasta ou arquivo não encontrado.")
     os.startfile(str(p))  # type: ignore[attr-defined]
+
+
+# ─── Ponte Rápida Celular ↔ PC (Texto & Imagem direto pro Ctrl + V) ──────────
+
+def copy_text_to_windows_clipboard(text: str) -> None:
+    """Coloca texto UTF-8 diretamente na Área de Transferência (Ctrl+V) do Windows."""
+    script = (
+        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
+        "$t = [Console]::In.ReadToEnd(); "
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "[System.Windows.Forms.Clipboard]::SetText($t)"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", script],
+        input=text.encode("utf-8"),
+        capture_output=True,
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.decode("utf-8", errors="ignore") or "Falha ao copiar texto para o Ctrl+V.")
+
+
+def copy_image_to_windows_clipboard(image_path: Path) -> None:
+    """Coloca uma imagem diretamente na Área de Transferência (Ctrl+V) do Windows."""
+    safe_path = str(image_path.resolve()).replace("'", "''")
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "Add-Type -AssemblyName System.Drawing; "
+        f"$fs = [System.IO.File]::OpenRead('{safe_path}'); "
+        "$img = [System.Drawing.Image]::FromStream($fs); "
+        "$bmp = New-Object System.Drawing.Bitmap($img); "
+        "$img.Dispose(); $fs.Dispose(); "
+        "[System.Windows.Forms.Clipboard]::SetImage($bmp); "
+        "$bmp.Dispose()"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr or "Falha ao copiar imagem para o Ctrl+V.")
+
+
+def _load_clips() -> list[dict[str, Any]]:
+    ensure_dirs()
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    if not CLIPS_FILE.exists():
+        return []
+    try:
+        data = json.loads(CLIPS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_clips(items: list[dict[str, Any]]) -> None:
+    ensure_dirs()
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    CLIPS_FILE.write_text(json.dumps(items[:30], indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def list_quick_clips() -> list[dict[str, Any]]:
+    return _load_clips()
+
+
+def add_text_clip(text: str, *, auto_copy: bool = True) -> dict[str, Any]:
+    cleaned = text.strip()
+    if not cleaned:
+        raise ValueError("Texto vazio.")
+    if auto_copy:
+        copy_text_to_windows_clipboard(cleaned)
+    clip = {
+        "id": f"clip_{uuid.uuid4().hex[:8]}",
+        "kind": "text",
+        "text": cleaned,
+        "created_at": datetime.now().strftime("%d/%m %H:%M"),
+    }
+    items = _load_clips()
+    items.insert(0, clip)
+    _save_clips(items)
+    return clip
+
+
+def add_image_clip(filename: str, content: bytes, *, auto_copy: bool = True, mirror_sp_root: str = "") -> dict[str, Any]:
+    ensure_dirs()
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    ext = Path(filename or "foto.png").suffix.lower()
+    if ext not in IMAGE_EXTS:
+        ext = ".png"
+    clip_id = f"clip_{uuid.uuid4().hex[:8]}"
+    stored_name = f"{clip_id}{ext}"
+    stored_path = CLIPS_DIR / stored_name
+    stored_path.write_bytes(content)
+
+    # Espelha opcionalmente em 01_Entrada_Celular se SharePoint estiver configurado
+    if mirror_sp_root and Path(mirror_sp_root).exists():
+        try:
+            inbox = Path(mirror_sp_root) / SUBFOLDERS["inbox"]
+            inbox.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            (inbox / f"IMG_{stamp}_{_safe_filename(Path(filename).stem, 30)}{ext}").write_bytes(content)
+        except Exception:
+            pass
+
+    if auto_copy:
+        copy_image_to_windows_clipboard(stored_path)
+
+    clip = {
+        "id": clip_id,
+        "kind": "image",
+        "filename": filename or stored_name,
+        "stored_name": stored_name,
+        "size": _human_size(len(content)),
+        "created_at": datetime.now().strftime("%d/%m %H:%M"),
+    }
+    items = _load_clips()
+    items.insert(0, clip)
+    _save_clips(items)
+    return clip
+
+
+def get_clip_by_id(clip_id: str) -> dict[str, Any] | None:
+    for c in _load_clips():
+        if c.get("id") == clip_id:
+            return c
+    return None
+
+
+def copy_clip_to_clipboard(clip_id: str) -> dict[str, Any]:
+    clip = get_clip_by_id(clip_id)
+    if not clip:
+        raise FileNotFoundError("Item não encontrado.")
+    if clip["kind"] == "text":
+        copy_text_to_windows_clipboard(clip["text"])
+    else:
+        img_path = CLIPS_DIR / clip["stored_name"]
+        if not img_path.exists():
+            raise FileNotFoundError("Imagem não encontrada.")
+        copy_image_to_windows_clipboard(img_path)
+    return clip
+
+
+def delete_quick_clip(clip_id: str) -> bool:
+    items = _load_clips()
+    removed = [c for c in items if c.get("id") == clip_id]
+    if not removed:
+        return False
+    for c in removed:
+        if c.get("kind") == "image" and c.get("stored_name"):
+            p = CLIPS_DIR / c["stored_name"]
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+    _save_clips([c for c in items if c.get("id") != clip_id])
+    return True

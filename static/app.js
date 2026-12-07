@@ -18,6 +18,7 @@ const state = {
   meetings: [],
   agenda: [],
   sharepoint: null,
+  clips: [],
   activeView: "meetings", // meetings | agenda | sharepoint
   agendaFilter: "upcoming", // upcoming | today | done | all | date
   selectedDate: null,
@@ -1638,6 +1639,9 @@ function switchMainView(view) {
   $("navMeetings").classList.toggle("active", isMeetings);
   $("navAgenda").classList.toggle("active", isAgenda);
   $("navSharePoint").classList.toggle("active", isSp);
+  document.querySelectorAll("[data-mob-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mobView === view);
+  });
 
   $("meetingWorkspace").classList.toggle("hidden", !isMeetings);
   $("agendaWorkspace").classList.toggle("hidden", !isAgenda);
@@ -1665,17 +1669,109 @@ function switchMainView(view) {
 
 async function refreshSharePoint(silent = false) {
   try {
-    const info = await api("/api/sharepoint/status");
+    const [info, clips] = await Promise.all([api("/api/sharepoint/status"), api("/api/clipboard")]);
     state.sharepoint = info;
+    state.clips = clips || [];
     const inboxCount = (info.inbox || []).length;
     const badge = $("spInboxBadge");
     badge.textContent = inboxCount;
     badge.classList.toggle("hidden", inboxCount === 0);
     if (state.activeView === "sharepoint") {
+      renderQuickClips();
       renderSharePointView();
     }
   } catch (err) {
     if (!silent) toast(err.message, "error");
+  }
+}
+
+function renderQuickClips() {
+  const strip = $("clipStrip");
+  const clips = state.clips || [];
+  if (!clips.length) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    return;
+  }
+  strip.classList.remove("hidden");
+  strip.innerHTML = clips
+    .slice(0, 12)
+    .map((c) => {
+      if (c.kind === "image") {
+        return `
+          <div class="clip-card">
+            <img class="sp-thumb" src="/api/clipboard/${escapeHtml(c.id)}/image" alt="img" />
+            <div class="clip-card-text">${escapeHtml(c.filename || "Imagem")}</div>
+            <button class="btn-link" data-clip-copy="${escapeHtml(c.id)}" data-tip="Colocar imagem no Ctrl+V do PC">Ctrl+V</button>
+            <button class="btn-link" data-clip-del="${escapeHtml(c.id)}" title="Remover">✕</button>
+          </div>`;
+      }
+      return `
+        <div class="clip-card">
+          <div class="clip-card-text" title="${escapeHtml(c.text)}">${escapeHtml(c.text)}</div>
+          <button class="btn-link" data-clip-copy="${escapeHtml(c.id)}" data-tip="Colocar texto no Ctrl+V do PC">Ctrl+V</button>
+          <button class="btn-link" data-clip-del="${escapeHtml(c.id)}" title="Remover">✕</button>
+        </div>`;
+    })
+    .join("");
+
+  strip.querySelectorAll("[data-clip-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/clipboard/${btn.dataset.clipCopy}/copy`, { method: "POST" });
+        toast("Pronto no Ctrl + V do PC!", "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+  strip.querySelectorAll("[data-clip-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/clipboard/${btn.dataset.clipDel}`, { method: "DELETE" });
+      await refreshSharePoint(true);
+    });
+  });
+}
+
+async function sendClipText(text) {
+  if (!text.trim()) return;
+  try {
+    await api("/api/clipboard/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, auto_copy: true }),
+    });
+    await refreshSharePoint(true);
+    toast("Texto enviado direto pro Ctrl + V do PC!", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function sendClipImage(file) {
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  toast("Enviando imagem para o Ctrl + V do PC…", "info");
+  try {
+    await api("/api/clipboard/image", { method: "POST", body: form });
+    await refreshSharePoint(true);
+    toast("Imagem pronta! Basta apertar Ctrl + V no PC.", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function copySharePointFileToClipboard(relPath) {
+  try {
+    const res = await api("/api/sharepoint/copy-clipboard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel_path: relPath }),
+    });
+    toast(`${res.kind === "image" ? "Imagem" : "Texto"} pronto no Ctrl + V do PC!`, "success");
+  } catch (err) {
+    toast(err.message, "error");
   }
 }
 
@@ -1724,18 +1820,33 @@ function renderSharePointView() {
   } else {
     for (const f of inbox) {
       const isAudio = f.kind === "audio";
+      const isImage = f.kind === "image";
+      const kindTag = isAudio ? "Áudio" : isImage ? "Imagem" : "Documento";
+      const thumbHtml = isImage
+        ? `<img class="sp-thumb" src="/api/sharepoint/preview?rel_path=${encodeURIComponent(f.rel_path)}" alt="" />`
+        : "";
+      let actionsHtml = "";
+      if (isAudio) {
+        actionsHtml = `
+          <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="1" data-tip="Cria uma nova reunião, transcreve o áudio e move para _Processados">Nova reunião</button>
+          <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Transcreve e adiciona na reunião aberta atualmente">Nesta reunião</button>`;
+      } else if (isImage) {
+        actionsHtml = `
+          <button class="btn-link" data-sp-clip="${escapeHtml(f.rel_path)}" data-tip="Coloca esta imagem direto no Ctrl + V do PC">Ctrl+V</button>
+          <button class="btn-link" data-sp-open="${escapeHtml(f.rel_path)}" data-tip="Abrir imagem">Abrir</button>`;
+      } else {
+        actionsHtml = `
+          <button class="btn-link" data-sp-clip="${escapeHtml(f.rel_path)}" data-tip="Copia o texto deste arquivo direto pro Ctrl + V do PC">Ctrl+V</button>
+          <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Anexa este documento como contexto da reunião aberta">Anexar</button>`;
+      }
       leftHtml += `
         <div class="sp-file-row">
+          ${thumbHtml}
           <div class="sp-file-info">
             <div class="sp-file-name">${escapeHtml(f.name)}</div>
-            <div class="sp-file-meta">${isAudio ? "Áudio" : "Documento"} · ${escapeHtml(f.size)} · ${escapeHtml(f.modified)}</div>
+            <div class="sp-file-meta">${kindTag} · ${escapeHtml(f.size)} · ${escapeHtml(f.modified)}</div>
           </div>
-          <div class="sp-file-actions">
-            ${isAudio
-              ? `<button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="1" data-tip="Cria uma nova reunião, transcreve o áudio e move para _Processados">Nova reunião</button>
-                 <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Transcreve e adiciona na reunião aberta atualmente">Nesta reunião</button>`
-              : `<button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Anexa este documento como contexto da reunião aberta">Anexar na reunião</button>`}
-          </div>
+          <div class="sp-file-actions">${actionsHtml}</div>
         </div>`;
     }
   }
@@ -1828,6 +1939,9 @@ function renderSharePointView() {
       btn.addEventListener("click", () =>
         importFromSharePoint(btn.dataset.spImport, btn.dataset.spNew === "1", btn.dataset.spKeep !== "1")
       );
+    });
+    col.querySelectorAll("[data-sp-clip]").forEach((btn) => {
+      btn.addEventListener("click", () => copySharePointFileToClipboard(btn.dataset.spClip));
     });
   });
 }
@@ -2260,6 +2374,23 @@ function bindEvents() {
   $("navMeetings").addEventListener("click", () => switchMainView("meetings"));
   $("navAgenda").addEventListener("click", () => switchMainView("agenda"));
   $("navSharePoint").addEventListener("click", () => switchMainView("sharepoint"));
+  document.querySelectorAll("[data-mob-view]").forEach((btn) => {
+    btn.addEventListener("click", () => switchMainView(btn.dataset.mobView));
+  });
+
+  // Ponte Rápida → Ctrl+V (Texto e Imagem)
+  $("clipTextForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const txt = $("clipTextInput").value.trim();
+    if (!txt) return;
+    $("clipTextInput").value = "";
+    sendClipText(txt);
+  });
+  $("clipImageInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) sendClipImage(file);
+    e.target.value = "";
+  });
 
   // SharePoint Hub
   $("btnSpPickFolder").addEventListener("click", pickSharePointFolder);

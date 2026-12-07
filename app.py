@@ -35,7 +35,17 @@ from services.doc_parser import extract_document_text
 from services.live_transcribe import GeminiLiveTranscriber
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.sharepoint_hub import (
+    CLIPS_DIR,
+    IMAGE_EXTS,
+    add_image_clip,
+    add_text_clip,
+    copy_clip_to_clipboard,
+    copy_image_to_windows_clipboard,
+    copy_text_to_windows_clipboard,
+    delete_quick_clip,
     ensure_sharepoint_structure,
+    get_clip_by_id,
+    list_quick_clips,
     move_to_processed,
     open_in_explorer,
     pick_windows_folder,
@@ -218,6 +228,15 @@ class SharePointOpenRequest(BaseModel):
 class SharePointSaveDeliverableRequest(BaseModel):
     kind: str
     svg_content: str = ""
+
+
+class SharePointCopyRequest(BaseModel):
+    rel_path: str
+
+
+class QuickClipTextRequest(BaseModel):
+    text: str
+    auto_copy: bool = True
 
 
 # ─── Rotas Base & Rede ───────────────────────────────────────────────────────
@@ -1013,6 +1032,103 @@ async def api_sp_save_deliverable(meeting_id: str, req: SharePointSaveDeliverabl
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"saved": True, "paths": [str(p) for p in paths]}
+
+
+@app.get("/api/sharepoint/preview")
+async def api_sp_preview(rel_path: str) -> FileResponse:
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="SharePoint não configurado.")
+    try:
+        target = resolve_safe_file(cfg.sharepoint_folder, rel_path)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(target)
+
+
+@app.post("/api/sharepoint/copy-clipboard")
+async def api_sp_copy_clipboard(req: SharePointCopyRequest) -> dict[str, Any]:
+    """Copia uma imagem ou arquivo de texto do SharePoint direto para o Ctrl+V do Windows."""
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="SharePoint não configurado.")
+    try:
+        target = resolve_safe_file(cfg.sharepoint_folder, req.rel_path)
+        ext = target.suffix.lower()
+        if ext in IMAGE_EXTS:
+            await asyncio.to_thread(copy_image_to_windows_clipboard, target)
+            return {"copied": True, "kind": "image", "name": target.name}
+        txt = extract_document_text(target.name, target.read_bytes())
+        await asyncio.to_thread(copy_text_to_windows_clipboard, txt)
+        return {"copied": True, "kind": "text", "name": target.name}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao copiar para o Ctrl+V: {exc}") from exc
+
+
+# ─── Ponte Rápida Celular ↔ PC (Texto & Imagem direto pro Ctrl + V) ──────────
+
+@app.get("/api/clipboard")
+async def api_list_clips() -> list[dict[str, Any]]:
+    return list_quick_clips()
+
+
+@app.post("/api/clipboard/text")
+async def api_clip_text(req: QuickClipTextRequest) -> dict[str, Any]:
+    try:
+        clip = await asyncio.to_thread(add_text_clip, req.text, auto_copy=req.auto_copy)
+        return {"clip": clip, "copied_to_pc": req.auto_copy}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/clipboard/image")
+async def api_clip_image(file: UploadFile = File(...)) -> dict[str, Any]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Imagem vazia.")
+    cfg = load_config()
+    try:
+        clip = await asyncio.to_thread(
+            add_image_clip,
+            file.filename or "foto.png",
+            content,
+            auto_copy=True,
+            mirror_sp_root=cfg.sharepoint_folder,
+        )
+        return {"clip": clip, "copied_to_pc": True}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao enviar imagem para Ctrl+V: {exc}") from exc
+
+
+@app.get("/api/clipboard/{clip_id}/image")
+async def api_clip_image_file(clip_id: str) -> FileResponse:
+    clip = get_clip_by_id(clip_id)
+    if not clip or clip.get("kind") != "image":
+        raise HTTPException(status_code=404, detail="Imagem não encontrada.")
+    path = CLIPS_DIR / clip["stored_name"]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Arquivo da imagem não encontrado.")
+    return FileResponse(path)
+
+
+@app.post("/api/clipboard/{clip_id}/copy")
+async def api_clip_recopy(clip_id: str) -> dict[str, Any]:
+    try:
+        clip = await asyncio.to_thread(copy_clip_to_clipboard, clip_id)
+        return {"copied": True, "clip": clip}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.delete("/api/clipboard/{clip_id}")
+async def api_clip_delete(clip_id: str) -> dict[str, Any]:
+    if not delete_quick_clip(clip_id):
+        raise HTTPException(status_code=404, detail="Item não encontrado.")
+    return {"deleted": True, "id": clip_id}
 
 
 # ─── Inicialização Dual (HTTP PC + HTTPS Celular LAN) ────────────────────────
