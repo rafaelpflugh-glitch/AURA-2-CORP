@@ -95,11 +95,11 @@ def ensure_local_https_cert() -> tuple[Path, Path] | None:
 
 
 def make_qr_svg(url: str) -> str:
-    """Gera QR Code SVG 100% offline para abrir no celular."""
+    """Gera QR Code SVG 100% offline em alto contraste (preto no branco) para leitura instantânea por qualquer câmera."""
     import io
     import segno
 
     qr = segno.make(url, error="m")
     buf = io.BytesIO()
-    qr.save(buf, kind="svg", xmldecl=False, scale=5, border=2, dark="#eceff4", light="#14171d")
+    qr.save(buf, kind="svg", xmldecl=False, scale=6, border=4, dark="#000000", light="#ffffff")
     return buf.getvalue().decode("utf-8")
