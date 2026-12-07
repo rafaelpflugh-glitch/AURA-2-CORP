@@ -34,6 +34,16 @@ from services.copilot_engine import (
 from services.doc_parser import extract_document_text
 from services.live_transcribe import GeminiLiveTranscriber
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
+from services.sharepoint_hub import (
+    ensure_sharepoint_structure,
+    move_to_processed,
+    open_in_explorer,
+    pick_windows_folder,
+    resolve_safe_file,
+    save_deliverable_to_sharepoint,
+    save_minutes_to_sharepoint,
+    scan_sharepoint,
+)
 from storage import (
     add_meeting_attachment,
     create_agenda_item,
@@ -185,6 +195,29 @@ class ConfigUpdateRequest(BaseModel):
     mobile_https_enabled: bool | None = None
     company_context: str | None = None
     export_folder: str | None = None
+    sharepoint_folder: str | None = None
+    sharepoint_auto_save: bool | None = None
+
+
+class SharePointSetupRequest(BaseModel):
+    folder: str
+    auto_save: bool = True
+
+
+class SharePointImportRequest(BaseModel):
+    rel_path: str
+    meeting_id: str | None = None
+    create_new_meeting: bool = False
+    move_after: bool = True
+
+
+class SharePointOpenRequest(BaseModel):
+    subfolder: str = ""
+
+
+class SharePointSaveDeliverableRequest(BaseModel):
+    kind: str
+    svg_content: str = ""
 
 
 # ─── Rotas Base & Rede ───────────────────────────────────────────────────────
@@ -562,6 +595,14 @@ async def api_generate_minutes(meeting_id: str, req: AnalyzeRequest | None = Non
 
     meeting["final_minutes"] = minutes
     save_meeting(meeting)
+
+    # Auto-salva a Ata organizada no SharePoint se configurado
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+        try:
+            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting)
+            minutes["sharepoint_path"] = str(sp_path)
+        except Exception:
+            pass
     return minutes
 
 
@@ -575,6 +616,14 @@ async def api_edit_minutes(meeting_id: str, req: MinutesEditRequest) -> dict[str
     minutes["edited_at"] = datetime.now().isoformat(timespec="seconds")
     meeting["final_minutes"] = minutes
     save_meeting(meeting)
+
+    # Auto-salva a Ata organizada no SharePoint se configurado
+    if cfg.sharepoint_folder and cfg.sharepoint_auto_save:
+        try:
+            sp_path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting)
+            minutes["sharepoint_path"] = str(sp_path)
+        except Exception:
+            pass
     return minutes
 
 
@@ -810,6 +859,160 @@ async def api_start_meeting_from_agenda(item_id: str) -> dict[str, Any]:
     )
     updated_item = update_agenda_item(item_id, {"meeting_id": meeting["id"]})
     return {"meeting": meeting, "agenda_item": updated_item}
+
+
+# ─── SharePoint / Pasta Sincronizada (Celular → PC & Organização) ────────────
+
+@app.get("/api/sharepoint/status")
+async def api_sharepoint_status() -> dict[str, Any]:
+    cfg = load_config()
+    info = scan_sharepoint(cfg.sharepoint_folder)
+    info["auto_save"] = cfg.sharepoint_auto_save
+    return info
+
+
+@app.post("/api/sharepoint/pick-folder")
+async def api_sharepoint_pick_folder() -> dict[str, Any]:
+    cfg = load_config()
+    initial = cfg.sharepoint_folder or str(Path.home() / "OneDrive")
+    selected = await asyncio.to_thread(pick_windows_folder, initial)
+    if not selected:
+        return {"cancelled": True, "folder": cfg.sharepoint_folder}
+    cfg.sharepoint_folder = selected
+    cfg.export_folder = str(Path(selected) / "02_Atas")
+    save_config(cfg)
+    ensure_sharepoint_structure(selected)
+    info = scan_sharepoint(selected)
+    info["auto_save"] = cfg.sharepoint_auto_save
+    info["cancelled"] = False
+    return info
+
+
+@app.post("/api/sharepoint/setup")
+async def api_sharepoint_setup(req: SharePointSetupRequest) -> dict[str, Any]:
+    folder = req.folder.strip()
+    if not folder:
+        raise HTTPException(status_code=400, detail="Informe a pasta do SharePoint.")
+    cfg = load_config()
+    cfg.sharepoint_folder = folder
+    cfg.sharepoint_auto_save = req.auto_save
+    cfg.export_folder = str(Path(folder) / "02_Atas")
+    save_config(cfg)
+    ensure_sharepoint_structure(folder)
+    info = scan_sharepoint(folder)
+    info["auto_save"] = cfg.sharepoint_auto_save
+    return info
+
+
+@app.post("/api/sharepoint/open")
+async def api_sharepoint_open(req: SharePointOpenRequest) -> dict[str, Any]:
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="Pasta SharePoint ainda não configurada.")
+    target = Path(cfg.sharepoint_folder) / req.subfolder if req.subfolder else Path(cfg.sharepoint_folder)
+    try:
+        open_in_explorer(str(target))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"opened": str(target)}
+
+
+@app.post("/api/sharepoint/import")
+async def api_sharepoint_import(req: SharePointImportRequest) -> dict[str, Any]:
+    """Importa um áudio (transcreve!) ou documento (anexa!) direto da pasta SharePoint."""
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="Configure a pasta SharePoint primeiro.")
+
+    try:
+        file_path = resolve_safe_file(cfg.sharepoint_folder, req.rel_path)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if req.create_new_meeting or not req.meeting_id:
+        title = file_path.stem.replace("_", " ").replace("-", " ").strip()
+        meeting = create_meeting(title=title, mode="presencial", lens=cfg.default_lens)
+    else:
+        meeting = load_meeting(req.meeting_id)
+        if not meeting:
+            raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+
+    ext = file_path.suffix.lower()
+    from services.sharepoint_hub import AUDIO_EXTS, DOC_EXTS
+
+    if ext in AUDIO_EXTS:
+        if not cfg.gemini_api_key:
+            raise HTTPException(status_code=400, detail="Configure sua Gemini API Key para transcrever áudios.")
+        content = file_path.read_bytes()
+        saved_audio = save_meeting_audio(meeting, content, ext=ext)
+        gemini = GeminiProvider(
+            api_key=cfg.gemini_api_key,
+            live_model=cfg.gemini_live_model,
+            deep_model=cfg.gemini_deep_model,
+            transcribe_model=cfg.gemini_transcribe_model,
+        )
+        raw_text = await gemini.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
+        added = [
+            _append_segment(meeting, text=text, speaker=speaker, source="sharepoint")
+            for speaker, text in _parse_transcript_lines(raw_text)
+        ]
+        moved_to = None
+        if req.move_after and "01_Entrada_Celular" in req.rel_path.replace("\\", "/") or (
+            req.move_after and "/" not in req.rel_path.replace("\\", "/")
+        ):
+            moved_to = str(move_to_processed(cfg.sharepoint_folder, file_path))
+        return {
+            "imported_type": "audio",
+            "meeting": load_meeting(meeting["id"]),
+            "added_count": len(added),
+            "moved_to": moved_to,
+        }
+
+    if ext in DOC_EXTS:
+        content = file_path.read_bytes()
+        extracted = extract_document_text(file_path.name, content)
+        att = add_meeting_attachment(meeting, file_path.name, extracted)
+        moved_to = None
+        if req.move_after and "01_Entrada_Celular" in req.rel_path.replace("\\", "/"):
+            moved_to = str(move_to_processed(cfg.sharepoint_folder, file_path))
+        return {
+            "imported_type": "document",
+            "meeting": load_meeting(meeting["id"]),
+            "attachment": {k: v for k, v in att.items() if k != "text"},
+            "moved_to": moved_to,
+        }
+
+    raise HTTPException(status_code=400, detail=f"Tipo de arquivo não suportado ({ext}).")
+
+
+@app.post("/api/meetings/{meeting_id}/sharepoint-save-minutes")
+async def api_sp_save_minutes(meeting_id: str) -> dict[str, Any]:
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="Configure a pasta SharePoint primeiro na aba SharePoint.")
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    try:
+        path = save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"saved": True, "path": str(path)}
+
+
+@app.post("/api/meetings/{meeting_id}/sharepoint-save-deliverable")
+async def api_sp_save_deliverable(meeting_id: str, req: SharePointSaveDeliverableRequest) -> dict[str, Any]:
+    cfg = load_config()
+    if not cfg.sharepoint_folder:
+        raise HTTPException(status_code=400, detail="Configure a pasta SharePoint primeiro na aba SharePoint.")
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    try:
+        paths = save_deliverable_to_sharepoint(cfg.sharepoint_folder, meeting, req.kind, req.svg_content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"saved": True, "paths": [str(p) for p in paths]}
 
 
 # ─── Inicialização Dual (HTTP PC + HTTPS Celular LAN) ────────────────────────

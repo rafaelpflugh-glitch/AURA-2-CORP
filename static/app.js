@@ -17,7 +17,8 @@ const RESOLUTION_CYCLE = {
 const state = {
   meetings: [],
   agenda: [],
-  activeView: "meetings", // meetings | agenda
+  sharepoint: null,
+  activeView: "meetings", // meetings | agenda | sharepoint
   agendaFilter: "upcoming", // upcoming | today | done | all | date
   selectedDate: null,
   calCursor: new Date(),
@@ -145,7 +146,7 @@ async function init() {
   initTooltips();
   bindEvents();
   await loadAppConfig();
-  await Promise.all([refreshMeetingsList(), refreshAgenda()]);
+  await Promise.all([refreshMeetingsList(), refreshAgenda(), refreshSharePoint()]);
 
   if (state.meetings.length > 0) {
     await selectMeeting(state.meetings[0].id);
@@ -153,6 +154,7 @@ async function init() {
     await createNewMeeting();
   }
   setInterval(updateUpcomingReminder, 60000);
+  setInterval(() => refreshSharePoint(true), 45000);
 }
 
 // ─── Tooltips discretos ao passar o mouse ────────────────────────────────────
@@ -670,6 +672,7 @@ async function renderDeliverables(deliverables) {
           <div class="deliverable-head">
             <span class="deliverable-title">${escapeHtml(d.title || "Fluxograma de Processo")}</span>
             <div class="deliverable-actions">
+              <button class="btn-link" data-sp-deliv="flowchart" data-tip="Salva o Fluxograma (.md + .svg) em 03_Entregaveis no SharePoint">Salvar SharePoint</button>
               <button class="btn-link" id="btnDownloadSvg">Baixar SVG</button>
               <button class="btn-link" data-copy-deliv="flowchart">Copiar código</button>
             </div>
@@ -685,6 +688,7 @@ async function renderDeliverables(deliverables) {
           <div class="deliverable-head">
             <span class="deliverable-title">${escapeHtml(d.title || k)}</span>
             <div class="deliverable-actions">
+              <button class="btn-link" data-sp-deliv="${k}" data-tip="Salva este entregável em 03_Entregaveis no SharePoint">Salvar SharePoint</button>
               <button class="btn-link" data-copy-deliv="${k}">Copiar</button>
             </div>
           </div>
@@ -728,6 +732,10 @@ async function renderDeliverables(deliverables) {
       await navigator.clipboard.writeText(txt);
       toast("Copiado para a área de transferência.", "success");
     });
+  });
+
+  container.querySelectorAll("[data-sp-deliv]").forEach((btn) => {
+    btn.addEventListener("click", () => saveDeliverableToSharePoint(btn.dataset.spDeliv));
   });
 
   const dlSvg = $("btnDownloadSvg");
@@ -1623,21 +1631,275 @@ function formatDateHeading(iso) {
 
 function switchMainView(view) {
   state.activeView = view;
+  const isMeetings = view === "meetings";
   const isAgenda = view === "agenda";
-  $("navMeetings").classList.toggle("active", !isAgenda);
-  $("navAgenda").classList.toggle("active", isAgenda);
+  const isSp = view === "sharepoint";
 
-  $("meetingWorkspace").classList.toggle("hidden", isAgenda);
+  $("navMeetings").classList.toggle("active", isMeetings);
+  $("navAgenda").classList.toggle("active", isAgenda);
+  $("navSharePoint").classList.toggle("active", isSp);
+
+  $("meetingWorkspace").classList.toggle("hidden", !isMeetings);
   $("agendaWorkspace").classList.toggle("hidden", !isAgenda);
-  $("topbarMeetingActions").classList.toggle("hidden", isAgenda);
+  $("sharepointWorkspace").classList.toggle("hidden", !isSp);
+
+  $("topbarMeetingActions").classList.toggle("hidden", !isMeetings);
   $("topbarAgendaActions").classList.toggle("hidden", !isAgenda);
-  $("meetingTitle").classList.toggle("hidden", isAgenda);
-  $("lensAnchor").classList.toggle("hidden", isAgenda);
-  $("agendaHeaderTitle").classList.toggle("hidden", !isAgenda);
+  $("topbarSpActions").classList.toggle("hidden", !isSp);
+
+  $("meetingTitle").classList.toggle("hidden", !isMeetings);
+  $("lensAnchor").classList.toggle("hidden", !isMeetings);
+  $("agendaHeaderTitle").classList.toggle("hidden", isMeetings);
+  if (isAgenda) $("agendaHeaderTitle").textContent = "Agenda";
+  if (isSp) $("agendaHeaderTitle").textContent = "SharePoint · Pasta Sincronizada";
 
   if (isAgenda) {
     renderCalendar();
     renderAgendaList();
+  } else if (isSp) {
+    refreshSharePoint();
+  }
+}
+
+// ─── SharePoint Hub (Celular → PC, Biblioteca & Acervo Organizado) ───────────
+
+async function refreshSharePoint(silent = false) {
+  try {
+    const info = await api("/api/sharepoint/status");
+    state.sharepoint = info;
+    const inboxCount = (info.inbox || []).length;
+    const badge = $("spInboxBadge");
+    badge.textContent = inboxCount;
+    badge.classList.toggle("hidden", inboxCount === 0);
+    if (state.activeView === "sharepoint") {
+      renderSharePointView();
+    }
+  } catch (err) {
+    if (!silent) toast(err.message, "error");
+  }
+}
+
+function renderSharePointView() {
+  const sp = state.sharepoint || {};
+  const left = $("spLeftCol");
+  const right = $("spRightCol");
+
+  $("chkSpAutoSave").checked = sp.auto_save !== false;
+
+  if (!sp.configured || !sp.exists) {
+    $("spPathLabel").textContent = sp.configured ? `Pasta não encontrada: ${sp.root}` : "SharePoint / OneDrive não conectado";
+    $("spPathHint").textContent = "Clique em 'Escolher pasta…' no topo para selecionar sua pasta sincronizada. O AURA cria automaticamente as 4 subpastas organizadas.";
+    left.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Conecte seu SharePoint em 1 clique</div>
+        Escolha a pasta sincronizada do SharePoint ou OneDrive neste PC. O AURA cria automaticamente:<br /><br />
+        <code>01_Entrada_Celular</code> · <code>02_Atas</code> · <code>03_Entregaveis</code> · <code>04_Documentos_Pauta</code>
+        <br />
+        <button class="empty-action" id="btnSpPickInline">Escolher pasta do SharePoint…</button>
+      </div>`;
+    right.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Fluxo prático Celular → PC</div>
+        Mesmo com o celular na rede <strong>Convidados</strong> ou no <strong>4G</strong>, basta jogar áudios ou PDFs em <code>01_Entrada_Celular</code> pelo app do SharePoint/OneDrive — eles aparecem aqui prontos para transcrever em 1 clique.
+      </div>`;
+    const btn = $("btnSpPickInline");
+    if (btn) btn.addEventListener("click", pickSharePointFolder);
+    return;
+  }
+
+  $("spPathLabel").textContent = sp.root;
+  $("spPathHint").textContent = "Conectado · Áudios e documentos enviados pelo celular aparecem automaticamente em Entrada do Celular.";
+
+  // Coluna Esquerda: 01 Entrada Celular + 04 Documentos de Pauta
+  const inbox = sp.inbox || [];
+  let leftHtml = `
+    <div class="doc-section">
+      <div class="sp-section-head">
+        <span class="doc-label" style="margin:0;">01 · Entrada do Celular (${inbox.length})</span>
+        <button class="btn-link" data-sp-open="01_Entrada_Celular">Abrir pasta</button>
+      </div>`;
+
+  if (!inbox.length) {
+    leftHtml += `<div class="clean-item"><div class="clean-item-desc">Nenhum arquivo novo esperando. Jogue um áudio (<code>.m4a</code>, <code>.mp3</code>, <code>.wav</code>) ou PDF do celular em <code>01_Entrada_Celular</code> e clique em Atualizar.</div></div>`;
+  } else {
+    for (const f of inbox) {
+      const isAudio = f.kind === "audio";
+      leftHtml += `
+        <div class="sp-file-row">
+          <div class="sp-file-info">
+            <div class="sp-file-name">${escapeHtml(f.name)}</div>
+            <div class="sp-file-meta">${isAudio ? "Áudio" : "Documento"} · ${escapeHtml(f.size)} · ${escapeHtml(f.modified)}</div>
+          </div>
+          <div class="sp-file-actions">
+            ${isAudio
+              ? `<button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="1" data-tip="Cria uma nova reunião, transcreve o áudio e move para _Processados">Nova reunião</button>
+                 <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Transcreve e adiciona na reunião aberta atualmente">Nesta reunião</button>`
+              : `<button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-tip="Anexa este documento como contexto da reunião aberta">Anexar na reunião</button>`}
+          </div>
+        </div>`;
+    }
+  }
+  leftHtml += `</div>`;
+
+  const docs = sp.docs_library || [];
+  leftHtml += `
+    <div class="doc-section">
+      <div class="sp-section-head">
+        <span class="doc-label" style="margin:0;">04 · Biblioteca de Documentos (${docs.length})</span>
+        <button class="btn-link" data-sp-open="04_Documentos_Pauta">Abrir pasta</button>
+      </div>`;
+  if (!docs.length) {
+    leftHtml += `<div class="clean-item"><div class="clean-item-desc">Coloque propostas, planilhas (<code>.xlsx</code>) e PDFs recorrentes em <code>04_Documentos_Pauta</code> para anexar em qualquer reunião com 1 clique.</div></div>`;
+  } else {
+    for (const f of docs) {
+      leftHtml += `
+        <div class="sp-file-row">
+          <div class="sp-file-info">
+            <div class="sp-file-name">${escapeHtml(f.name)}</div>
+            <div class="sp-file-meta">${escapeHtml(f.size)} · ${escapeHtml(f.modified)}</div>
+          </div>
+          <div class="sp-file-actions">
+            <button class="btn-link" data-sp-import="${escapeHtml(f.rel_path)}" data-sp-new="0" data-sp-keep="1">Anexar</button>
+          </div>
+        </div>`;
+    }
+  }
+  leftHtml += `</div>`;
+  left.innerHTML = leftHtml;
+
+  // Coluna Direita: 02 Atas Salvas + 03 Entregáveis
+  const mins = sp.saved_minutes || [];
+  let rightHtml = `
+    <div class="doc-section">
+      <div class="sp-section-head">
+        <span class="doc-label" style="margin:0;">02 · Atas Organizadas (${mins.length})</span>
+        <button class="btn-link" data-sp-open="02_Atas">Abrir pasta</button>
+      </div>`;
+  if (!mins.length) {
+    rightHtml += `<div class="clean-item"><div class="clean-item-desc">As Atas geradas serão organizadas automaticamente por <code>Ano-Mês</code> aqui.</div></div>`;
+  } else {
+    for (const f of mins) {
+      rightHtml += `
+        <div class="sp-file-row">
+          <div class="sp-file-info">
+            <div class="sp-file-name">${escapeHtml(f.name)}</div>
+            <div class="sp-file-meta">${escapeHtml(f.rel_path)} · ${escapeHtml(f.modified)}</div>
+          </div>
+          <div class="sp-file-actions">
+            <button class="btn-link" data-sp-open="${escapeHtml(f.rel_path)}">Abrir</button>
+          </div>
+        </div>`;
+    }
+  }
+  rightHtml += `</div>`;
+
+  const delivs = sp.saved_deliverables || [];
+  rightHtml += `
+    <div class="doc-section">
+      <div class="sp-section-head">
+        <span class="doc-label" style="margin:0;">03 · Entregáveis Salvos (${delivs.length})</span>
+        <button class="btn-link" data-sp-open="03_Entregaveis">Abrir pasta</button>
+      </div>`;
+  if (!delivs.length) {
+    rightHtml += `<div class="clean-item"><div class="clean-item-desc">Fluxogramas (<code>.svg</code> e <code>.md</code>), Matrizes RACI e Follow-ups salvos aparecem aqui.</div></div>`;
+  } else {
+    for (const f of delivs) {
+      rightHtml += `
+        <div class="sp-file-row">
+          <div class="sp-file-info">
+            <div class="sp-file-name">${escapeHtml(f.name)}</div>
+            <div class="sp-file-meta">${escapeHtml(f.size)} · ${escapeHtml(f.modified)}</div>
+          </div>
+          <div class="sp-file-actions">
+            <button class="btn-link" data-sp-open="${escapeHtml(f.rel_path)}">Abrir</button>
+          </div>
+        </div>`;
+    }
+  }
+  rightHtml += `</div>`;
+  right.innerHTML = rightHtml;
+
+  // Bind ações
+  [left, right].forEach((col) => {
+    col.querySelectorAll("[data-sp-open]").forEach((btn) => {
+      btn.addEventListener("click", () => openSharePointPath(btn.dataset.spOpen));
+    });
+    col.querySelectorAll("[data-sp-import]").forEach((btn) => {
+      btn.addEventListener("click", () =>
+        importFromSharePoint(btn.dataset.spImport, btn.dataset.spNew === "1", btn.dataset.spKeep !== "1")
+      );
+    });
+  });
+}
+
+async function pickSharePointFolder() {
+  toast("Abrindo seletor de pastas do Windows…", "info");
+  try {
+    const res = await api("/api/sharepoint/pick-folder", { method: "POST" });
+    if (res.cancelled) return;
+    state.sharepoint = res;
+    renderSharePointView();
+    await loadAppConfig();
+    toast("Pasta do SharePoint conectada e organizada!", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function openSharePointPath(subfolder = "") {
+  try {
+    await api("/api/sharepoint/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subfolder }),
+    });
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function importFromSharePoint(relPath, createNew, moveAfter) {
+  toast("Importando arquivo do SharePoint…", "info");
+  try {
+    const res = await api("/api/sharepoint/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rel_path: relPath,
+        meeting_id: createNew ? null : state.currentMeeting?.id || null,
+        create_new_meeting: createNew,
+        move_after: moveAfter,
+      }),
+    });
+    state.currentMeeting = res.meeting;
+    await Promise.all([refreshMeetingsList(), refreshSharePoint(true)]);
+    switchMainView("meetings");
+    renderCurrentMeeting();
+    if (res.imported_type === "audio") {
+      switchLeftTab("transcript");
+      toast(`Áudio transcrito (${res.added_count} falas) e movido para _Processados!`, "success");
+    } else {
+      toast(`Documento anexado: ${res.attachment?.filename}`, "success");
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function saveDeliverableToSharePoint(kind) {
+  if (!state.currentMeeting) return;
+  const svgEl = kind === "flowchart" ? $("mermaidStage")?.querySelector("svg") : null;
+  const svgContent = svgEl ? svgEl.outerHTML : "";
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/sharepoint-save-deliverable`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, svg_content: svgContent }),
+    });
+    await refreshSharePoint(true);
+    toast(`Salvo no SharePoint (${res.paths.length} arquivo(s))!`, "success");
+  } catch (err) {
+    toast(err.message, "error");
   }
 }
 
@@ -1997,6 +2259,20 @@ function bindEvents() {
   // Navegação & Agenda
   $("navMeetings").addEventListener("click", () => switchMainView("meetings"));
   $("navAgenda").addEventListener("click", () => switchMainView("agenda"));
+  $("navSharePoint").addEventListener("click", () => switchMainView("sharepoint"));
+
+  // SharePoint Hub
+  $("btnSpPickFolder").addEventListener("click", pickSharePointFolder);
+  $("btnSpRefresh").addEventListener("click", () => refreshSharePoint(false));
+  $("btnSpOpenExplorer").addEventListener("click", () => openSharePointPath(""));
+  $("chkSpAutoSave").addEventListener("change", async (e) => {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sharepoint_auto_save: e.target.checked }),
+    });
+    toast(e.target.checked ? "Auto-salvamento de Atas no SharePoint ativado." : "Auto-salvamento desativado.", "info");
+  });
   $("reminderChip").addEventListener("click", () => switchMainView("agenda"));
   $("btnNewAgendaItem").addEventListener("click", () => openAgendaModal());
 

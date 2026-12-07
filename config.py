@@ -64,8 +64,10 @@ class AppConfig(BaseModel):
     # Contexto da empresa
     company_context: str = Field(default=DEFAULT_COMPANY_CONTEXT)
 
-    # Pasta local de exportação (ex.: pasta sincronizada do SharePoint/OneDrive)
+    # Pasta local de exportação e integração SharePoint / OneDrive
     export_folder: str = Field(default=str(EXPORTS_DIR))
+    sharepoint_folder: str = Field(default="")
+    sharepoint_auto_save: bool = Field(default=True)
 
 
 def ensure_dirs() -> None:

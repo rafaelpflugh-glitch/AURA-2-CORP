@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AURA Corporativo · CPA</title>
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -26,10 +26,11 @@
         </button>
       </div>
 
-      <!-- Alternador limpo Reuniões / Agenda -->
-      <div class="nav-switch">
-        <button class="nav-pill active" id="navMeetings" data-tip="Ver histórico e sala de reuniões">Reuniões</button>
+      <!-- Alternador limpo Reuniões / Agenda / SharePoint -->
+      <div class="nav-switch nav-switch-3">
+        <button class="nav-pill active" id="navMeetings" data-tip="Histórico e sala de reuniões">Reuniões</button>
         <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">Agenda <span class="nav-count hidden" id="agendaTodayBadge">0</span></button>
+        <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">SharePoint <span class="nav-count hidden" id="spInboxBadge">0</span></button>
       </div>
 
       <div class="meeting-list" id="meetingList"></div>
@@ -141,6 +142,12 @@
 
           <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
             <button class="btn btn-primary" id="btnNewAgendaItem" data-tip="Agendar nova reunião, prazo ou lembrete">+ Novo compromisso</button>
+          </div>
+
+          <div class="topbar-agenda-actions hidden" id="topbarSpActions">
+            <button class="btn btn-subtle" id="btnSpRefresh" data-tip="Verificar novos áudios e arquivos sincronizados">Atualizar</button>
+            <button class="btn btn-subtle" id="btnSpOpenExplorer" data-tip="Abrir a pasta do SharePoint no Windows Explorer">Abrir pasta</button>
+            <button class="btn btn-primary" id="btnSpPickFolder" data-tip="Selecionar a pasta sincronizada do SharePoint ou OneDrive">Escolher pasta…</button>
           </div>
         </div>
       </header>
@@ -300,6 +307,29 @@
           </form>
           <div class="agenda-reply hidden" id="agendaCommandReply"></div>
           <div class="scroll-area" id="agendaListContainer"></div>
+        </div>
+      </section>
+
+      <!-- Visão Minimalista do SharePoint Hub -->
+      <section class="sp-workspace hidden" id="sharepointWorkspace">
+        <div class="sp-banner" id="spBanner">
+          <div class="sp-banner-info">
+            <span class="sp-path" id="spPathLabel">Nenhuma pasta conectada</span>
+            <span class="meta-subtle" id="spPathHint">Selecione sua pasta sincronizada do SharePoint/OneDrive para trocar áudios do celular e organizar atas automaticamente.</span>
+          </div>
+          <label class="sp-autosave" data-tip="Salva automaticamente toda Ata gerada dentro de 02_Atas/Ano-Mês no SharePoint">
+            <input type="checkbox" id="chkSpAutoSave" checked />
+            <span>Auto-salvar Atas</span>
+          </label>
+        </div>
+
+        <div class="sp-grid">
+          <div class="sp-col">
+            <div class="scroll-area" id="spLeftCol"></div>
+          </div>
+          <div class="sp-col sp-col-right">
+            <div class="scroll-area" id="spRightCol"></div>
+          </div>
         </div>
       </section>
     </main>
@@ -559,6 +589,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>
