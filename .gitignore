@@ -1,0 +1,22 @@
+# Ambiente virtual e cache Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Dados privados, chaves de API, certificados HTTPS locais, áudios e atas (NUNCA subir!)
+data/
+*.env
+.env
+.env.*
+*.pem
+*.key
+
+# Arquivos temporários / OS
+.DS_Store
+Thumbs.db
+*.log
+test_out.txt
+test_err.txt

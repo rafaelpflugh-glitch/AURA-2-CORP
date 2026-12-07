@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AURA Corporativo · CPA</title>
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
+</head>
+<body>
+  <div class="layout" id="appLayout">
+    <!-- Sidebar minimalista e recolhível -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <img src="/static/cpa-logo.png" alt="CPA" class="brand-mark" onerror="this.style.display='none'" />
+          <div class="brand-text">
+            <span class="brand-name">AURA</span>
+            <span class="brand-sub">Corporativo · CPA</span>
+          </div>
+        </div>
+        <button class="icon-btn" id="btnNewMeeting" title="Nova reunião">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Alternador limpo Reuniões / Agenda -->
+      <div class="nav-switch">
+        <button class="nav-pill active" id="navMeetings" data-tip="Ver histórico e sala de reuniões">Reuniões</button>
+        <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">Agenda <span class="nav-count hidden" id="agendaTodayBadge">0</span></button>
+      </div>
+
+      <div class="meeting-list" id="meetingList"></div>
+
+      <div class="sidebar-bottom">
+        <button class="sidebar-action" id="btnOpenMobile" data-tip="Abrir no celular pelo Wi-Fi para usar na mesa da sala">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="2" width="14" height="20" rx="2" />
+            <line x1="12" y1="18" x2="12.01" y2="18" />
+          </svg>
+          <span>Celular (QR Code)</span>
+        </button>
+        <button class="sidebar-action" id="btnOpenSettings" data-tip="Trocar provedor de IA (Gemini, Claude, Local), LGPD e pasta de atas">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>Configurações</span>
+          <span class="provider-dot" id="providerLabel">Gemini</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo Principal -->
+    <main class="main">
+      <!-- Barra superior em uma única linha limpa -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="btnToggleSidebar" title="Mostrar/ocultar barra lateral">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <line x1="9" y1="4" x2="9" y2="20" />
+            </svg>
+          </button>
+          <input type="text" id="meetingTitle" class="title-input" placeholder="Sem título" />
+          <span class="agenda-header-title hidden" id="agendaHeaderTitle">Agenda</span>
+
+          <!-- Lente discreta da reunião -->
+          <div class="menu-anchor" id="lensAnchor">
+            <button class="lens-chip" id="btnLensMenu" title="Escolher lente de análise da IA e sigilo">
+              <span id="lensLabel">Soluções Digitais</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="dropdown dropdown-left hidden" id="lensMenu">
+              <div class="dropdown-label">Lente de análise</div>
+              <button class="dropdown-item" data-lens="solucoes_digitais">Soluções Digitais & Negócios</button>
+              <button class="dropdown-item" data-lens="qualidade_processos">Qualidade & Processos CPA</button>
+              <button class="dropdown-item" data-lens="executiva">Executiva & Diretoria</button>
+              <button class="dropdown-item" data-lens="comercial">Comercial & Clientes</button>
+              <button class="dropdown-item" data-lens="geral">Geral</button>
+              <div class="dropdown-sep"></div>
+              <label class="dropdown-check">
+                <input type="checkbox" id="chkLocalOnly" />
+                <span>Reunião 100% Local (bloqueia nuvem)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="reminder-chip hidden" id="reminderChip" title="Clique para ver ou abrir na Agenda"></button>
+
+          <div class="topbar-meeting-actions" id="topbarMeetingActions">
+          <span class="status-chip" id="statusChip" title="Escudo LGPD ativo">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Pronto</span>
+          </span>
+
+          <!-- Botão dividido de Gravação + Menu de Fonte/Hardware/Upload -->
+          <div class="split-btn" id="recordSplit">
+            <button class="btn btn-primary" id="btnToggleListen" data-tip="Inicia ou pausa a escuta ao vivo e salva o áudio localmente">
+              <span class="rec-indicator"></span>
+              <span id="listenLabel">Gravar</span>
+            </button>
+            <button class="btn btn-primary btn-caret" id="btnAudioMenu" data-tip="Escolher microfone, áudio do PC ou importar arquivo gravado">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+
+            <div class="dropdown dropdown-wide hidden" id="audioMenu">
+              <div class="dropdown-label">Fonte de escuta</div>
+              <button class="dropdown-item active" data-source="mic">Microfone (sala)</button>
+              <button class="dropdown-item" data-source="system">Áudio do PC / aba (online)</button>
+              <button class="dropdown-item" data-source="both">Microfone + áudio do PC</button>
+
+              <div class="dropdown-sep"></div>
+              <div class="dropdown-label">Dispositivo de microfone</div>
+              <div class="mic-picker">
+                <select id="micDeviceSelect" class="mini-select">
+                  <option value="">Padrão do sistema</option>
+                </select>
+                <div class="mic-test-row">
+                  <button type="button" class="btn-link" id="btnDetectMics" data-tip="Atualiza a lista de microfones conectados">Detectar</button>
+                  <button type="button" class="btn-link" id="btnTestMic" data-tip="Testa o nível de captação antes da reunião">Testar mic</button>
+                  <div class="vu-track"><div class="vu-fill" id="micTestBar"></div></div>
+                </div>
+              </div>
+
+              <div class="dropdown-sep"></div>
+              <label class="dropdown-item" for="audioUploadInput">Importar arquivo de áudio…</label>
+            </div>
+            <input type="file" id="audioUploadInput" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm" hidden />
+          </div>
+
+          <button class="btn btn-subtle" id="btnAnalyzeNow" data-tip="Organiza resumo, tópicos, resoluções e possibilidades agora">Analisar</button>
+          <button class="btn btn-subtle" id="btnGenerateMinutes" data-tip="Gera a Ata Executiva completa pronta para diretoria ou PDF">Gerar Ata</button>
+          </div>
+
+          <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
+            <button class="btn btn-primary" id="btnNewAgendaItem" data-tip="Agendar nova reunião, prazo ou lembrete">+ Novo compromisso</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Área Central: 2 Colunas Sóbrias (Reunião) -->
+      <section class="workspace" id="meetingWorkspace">
+        <!-- Coluna Esquerda: Documento da Reunião -->
+        <div class="pane pane-doc">
+          <div class="pane-head">
+            <div class="tabs" role="tablist">
+              <button class="tab active" data-left-tab="notes" id="tabLeftNotes" data-tip="Resumo ao vivo, resoluções, tópicos, ideias e encaminhamentos">Notas & Ideias</button>
+              <button class="tab" data-left-tab="transcript" id="tabLeftTranscript" data-tip="Falas transcritas em tempo real, busca e renomeação de participantes">
+                Transcrição <span class="tab-count" id="segmentCount">0</span>
+              </button>
+              <button class="tab" data-left-tab="minutes" id="tabLeftMinutes" data-tip="Documento final da reunião para editar, salvar ou imprimir em PDF">Ata Final</button>
+              <button class="tab" data-left-tab="deliverables" id="tabLeftDeliverables" data-tip="Gerar Fluxograma visual, Matriz RACI e Follow-up WhatsApp/E-mail">Entregáveis</button>
+            </div>
+
+            <div class="pane-actions">
+              <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">Anexar</label>
+              <input type="file" id="docAttachInput" accept=".pdf,.xlsx,.xlsm,.csv,.md,.txt,.json" hidden />
+              <div class="minutes-toolbar hidden" id="minutesToolbar">
+                <button class="btn-link" id="btnEditMinutes" data-tip="Editar o texto da Ata diretamente">Editar</button>
+                <button class="btn-link" id="btnOpenReprocess" data-tip="Refazer análise e ata com foco específico ou áudio completo">Reprocessar</button>
+                <button class="btn-link" id="btnCopyMinutes" data-tip="Copiar Ata em Markdown">Copiar</button>
+                <button class="btn-link" id="btnExportMinutes" data-tip="Salvar arquivo .md na pasta configurada (ex.: SharePoint)">Salvar .md</button>
+                <button class="btn-link" id="btnPrintPdf" data-tip="Abrir visualização limpa para salvar em PDF">PDF</button>
+              </div>
+              <span class="meta-subtle" id="lastUpdateText"></span>
+            </div>
+          </div>
+
+          <!-- Faixa discreta de documentos anexados (só aparece quando há anexos) -->
+          <div class="attachments-bar hidden" id="attachmentsBar"></div>
+
+          <!-- Aba: Notas & Ideias -->
+          <div class="pane-content active" id="viewNotes">
+            <div class="scroll-area" id="orgContent"></div>
+          </div>
+
+          <!-- Aba: Transcrição -->
+          <div class="pane-content" id="viewTranscript">
+            <div class="transcript-tools hidden" id="transcriptTools">
+              <input type="text" id="transcriptFilter" class="filter-input" placeholder="Filtrar falas por palavra ou participante…" />
+              <span class="meta-subtle">Clique no nome do falante para renomear</span>
+            </div>
+            <div class="scroll-area" id="transcriptFeed"></div>
+            <div class="interim-bar hidden" id="interimBox">
+              <span class="interim-dot"></span>
+              <span id="interimText"></span>
+            </div>
+            <form class="inline-composer" id="manualForm">
+              <input type="text" id="manualText" class="composer-input" placeholder="Adicionar nota ou fala manualmente…" autocomplete="off" />
+              <button type="submit" class="icon-submit" title="Adicionar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13" />
+                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                </svg>
+              </button>
+            </form>
+          </div>
+
+          <!-- Aba: Ata Final -->
+          <div class="pane-content" id="viewMinutes">
+            <div class="scroll-area minutes-doc" id="minutesContent"></div>
+            <div class="minutes-editor hidden" id="minutesEditorWrap">
+              <textarea id="minutesEditorArea" class="editor-textarea"></textarea>
+              <div class="editor-bar">
+                <button class="btn btn-subtle" id="btnCancelEditMinutes">Cancelar</button>
+                <button class="btn btn-primary" id="btnSaveEditMinutes">Salvar alterações</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Aba: Entregáveis (Fluxograma, Matriz RACI, Follow-up) -->
+          <div class="pane-content" id="viewDeliverables">
+            <div class="deliverable-bar">
+              <button class="btn btn-subtle" data-deliv="flowchart" id="btnGenFlowchart" data-tip="Desenha o fluxograma do processo discutido em SVG baixável">Fluxograma de Processo</button>
+              <button class="btn btn-subtle" data-deliv="raci" id="btnGenRaci" data-tip="Gera tabela de responsabilidades (quem executa, aprova e apoia)">Matriz RACI</button>
+              <button class="btn btn-subtle" data-deliv="followup" id="btnGenFollowup" data-tip="Cria mensagem curta (WhatsApp) e formal (E-mail) prontas para enviar">Follow-up (WhatsApp / E-mail)</button>
+            </div>
+            <div class="scroll-area" id="deliverablesContent"></div>
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Copiloto (Possibilidades + Conversa) -->
+        <div class="pane pane-copilot">
+          <div class="pane-head">
+            <div class="tabs" role="tablist">
+              <button class="tab active" data-right-tab="radar" id="tabRightRadar" data-tip="Oportunidades, perguntas estratégicas, alertas e continuidade">Possibilidades</button>
+              <button class="tab" data-right-tab="chat" id="tabRightChat" data-tip="Chat silencioso com contexto da reunião, anexos e reuniões anteriores">Conversa</button>
+            </div>
+            <span class="shield-badge hidden" id="shieldBadge" title="Dados sensíveis protegidos antes de enviar à IA"></span>
+          </div>
+
+          <div class="pane-content active" id="viewRadar">
+            <div class="scroll-area" id="radarContent"></div>
+          </div>
+
+          <div class="pane-content" id="viewChat">
+            <div class="scroll-area chat-list" id="chatFeed"></div>
+          </div>
+
+          <form class="inline-composer copilot-composer" id="chatForm">
+            <button type="button" class="icon-submit voice-btn" id="btnVoiceChat" data-tip="Falar comando ou pergunta por voz (Alt+A)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10a7 7 0 0 0 14 0" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
+            </button>
+            <input type="text" id="chatInput" class="composer-input" placeholder="Pergunte ou peça algo (ex.: agendar reunião, criar lembrete)…" autocomplete="off" />
+            <button type="submit" class="icon-submit" id="btnSendChat" data-tip="Enviar mensagem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5" />
+                <polyline points="5 12 12 5 19 12" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Visão Minimalista de Agenda -->
+      <section class="agenda-workspace hidden" id="agendaWorkspace">
+        <div class="agenda-side">
+          <div class="cal-box">
+            <div class="cal-head">
+              <button class="icon-btn" id="calPrev" data-tip="Mês anterior">‹</button>
+              <span class="cal-month" id="calMonthLabel"></span>
+              <button class="icon-btn" id="calNext" data-tip="Próximo mês">›</button>
+            </div>
+            <div class="cal-weekdays">
+              <span>D</span><span>S</span><span>T</span><span>Q</span><span>Q</span><span>S</span><span>S</span>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+          </div>
+
+          <div class="agenda-filters">
+            <button class="agenda-filter active" data-af="upcoming">Próximos</button>
+            <button class="agenda-filter" data-af="today">Hoje</button>
+            <button class="agenda-filter" data-af="done">Concluídos</button>
+            <button class="agenda-filter" data-af="all">Todos</button>
+          </div>
+        </div>
+
+        <div class="agenda-main">
+          <form class="agenda-command-bar" id="agendaCommandForm">
+            <button type="button" class="icon-submit voice-btn" id="btnVoiceAgenda" data-tip="Falar compromisso ou lembrete por voz (Alt+A)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10a7 7 0 0 0 14 0" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
+            </button>
+            <input type="text" id="agendaCommandInput" class="composer-input" placeholder="Fale ou digite… ex.: 'tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde'" autocomplete="off" />
+            <button type="submit" class="btn btn-subtle" id="btnSendAgendaCommand" data-tip="A IA interpreta e cria agendamentos, lembretes ou prazos automaticamente">Agendar</button>
+          </form>
+          <div class="agenda-reply hidden" id="agendaCommandReply"></div>
+          <div class="scroll-area" id="agendaListContainer"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal de Configurações -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Configurações</h3>
+        <button class="icon-btn" id="btnCloseSettings" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="cfg-group">
+          <div class="cfg-title">Inteligência Artificial</div>
+          <label class="field">
+            <span>Provedor ativo</span>
+            <select id="cfgProvider">
+              <option value="gemini">Google Gemini</option>
+              <option value="claude">Anthropic Claude</option>
+              <option value="openai_compat">OpenAI / Ollama local</option>
+            </select>
+          </label>
+
+          <div class="cfg-panel" id="panelGemini">
+            <label class="field">
+              <span>Gemini API Key <small id="geminiKeyStatus"></small> · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">obter chave</a></span>
+              <input type="password" id="cfgGeminiKey" placeholder="Cole sua chave AIza… (vazio mantém a atual)" />
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>Modelo ao vivo</span>
+                <input type="text" id="cfgGeminiLiveModel" list="availableModelsList" />
+              </label>
+              <label class="field">
+                <span>Modelo ata final</span>
+                <input type="text" id="cfgGeminiDeepModel" list="availableModelsList" />
+              </label>
+            </div>
+          </div>
+
+          <div class="cfg-panel hidden" id="panelClaude">
+            <label class="field">
+              <span>Claude API Key <small id="claudeKeyStatus"></small> · <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">obter chave</a></span>
+              <input type="password" id="cfgClaudeKey" placeholder="sk-ant-… (vazio mantém a atual)" />
+            </label>
+            <label class="field">
+              <span>Modelo Claude</span>
+              <input type="text" id="cfgClaudeModel" list="availableModelsList" />
+            </label>
+          </div>
+
+          <div class="cfg-panel hidden" id="panelOpenAI">
+            <div class="grid-2">
+              <label class="field">
+                <span>Base URL</span>
+                <input type="text" id="cfgOpenAIBaseUrl" />
+              </label>
+              <label class="field">
+                <span>Modelo</span>
+                <input type="text" id="cfgOpenAIModel" list="availableModelsList" />
+              </label>
+            </div>
+            <label class="field">
+              <span>API Key (para Ollama deixe "ollama")</span>
+              <input type="text" id="cfgOpenAIKey" />
+            </label>
+          </div>
+
+          <datalist id="availableModelsList"></datalist>
+
+          <div class="inline-actions">
+            <button type="button" class="btn btn-subtle" id="btnTestConnection">Testar conexão</button>
+            <button type="button" class="btn btn-subtle" id="btnFetchModels">Listar modelos da conta</button>
+            <span class="meta-subtle" id="testConnStatus"></span>
+          </div>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">Privacidade & LGPD</div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="cfgPrivacyShield" />
+            <span>Escudo de Privacidade (mascara CPF, CNPJ, e-mails, telefones e cartões antes de enviar à IA e restaura localmente)</span>
+          </label>
+          <label class="field">
+            <span>Termos confidenciais adicionais (separados por vírgula)</span>
+            <input type="text" id="cfgCustomTerms" placeholder="Ex.: Sicredi, Contrato 2026, Projeto Alfa" />
+          </label>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">Escuta & Exportação</div>
+          <div class="grid-2">
+            <label class="field">
+              <span>Transcrição ao vivo</span>
+              <select id="cfgTranscribeMode">
+                <option value="gemini_live">Gemini Live Transcribe (alta precisão)</option>
+                <option value="browser">Navegador Chrome/Edge (gratuito)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Auto-analisar (segundos · 0 desliga)</span>
+              <input type="number" id="cfgAutoInterval" min="0" max="600" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Participantes desta reunião (opcional)</span>
+            <input type="text" id="cfgParticipants" placeholder="Ex.: Diretoria, TI, Comercial" />
+          </label>
+          <label class="field">
+            <span>Pasta para exportar atas (.md)</span>
+            <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
+          </label>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">Contexto da Empresa</div>
+          <label class="field">
+            <span>Informações usadas pelo copiloto</span>
+            <textarea id="cfgCompanyContext" rows="5"></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn btn-subtle" id="btnCancelSettings">Cancelar</button>
+        <button class="btn btn-primary" id="btnSaveSettings">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Conectar Celular (QR Code Offline) -->
+  <div class="modal-backdrop hidden" id="mobileModal">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>Conectar Celular na Sala</h3>
+        <button class="icon-btn" id="btnCloseMobile" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body mobile-body">
+        <div class="qr-frame" id="mobileQrContainer"></div>
+        <div class="mobile-url" id="mobileUrlText"></div>
+        <p class="mobile-hint">
+          1. Conecte o celular no <strong>mesmo Wi-Fi</strong> do PC.<br />
+          2. Leia o QR Code acima. Na 1ª vez, aceite o certificado local (<em>Avançado → Continuar</em>).<br />
+          3. Se ficar carregando, rode 1 vez <code>liberar_celular.bat</code> como Administrador.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Reprocessar Alta Precisão -->
+  <div class="modal-backdrop hidden" id="reprocessModal">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>Reprocessar Reunião</h3>
+        <button class="icon-btn" id="btnCloseReprocess" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Foco adicional (opcional)</span>
+          <input type="text" id="reprocessFocusInput" placeholder="Ex.: Destacar prazos, custos e responsáveis por setor" />
+        </label>
+        <label class="checkbox-row" id="reprocessAudioRow">
+          <input type="checkbox" id="reprocessRetranscribeChk" />
+          <span>Retranscrever áudio completo salvo em alta precisão antes de gerar a ata</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-subtle" id="btnCancelReprocess">Cancelar</button>
+        <button class="btn btn-primary" id="btnConfirmReprocess">Reprocessar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Novo / Editar Compromisso da Agenda -->
+  <div class="modal-backdrop hidden" id="agendaModal">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="agendaModalTitle">Novo compromisso</h3>
+        <button class="icon-btn" id="btnCloseAgendaModal" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Título</span>
+          <input type="text" id="agTitle" placeholder="Ex.: Reunião de Qualidade & Processos" />
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Data</span>
+            <input type="date" id="agDate" />
+          </label>
+          <label class="field">
+            <span>Horário</span>
+            <input type="time" id="agTime" />
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>Tipo</span>
+            <select id="agKind">
+              <option value="reuniao">Reunião</option>
+              <option value="prazo">Prazo / Entrega</option>
+              <option value="lembrete">Lembrete</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Lente da IA</span>
+            <select id="agLens">
+              <option value="solucoes_digitais">Soluções Digitais</option>
+              <option value="qualidade_processos">Qualidade & Processos</option>
+              <option value="executiva">Executiva</option>
+              <option value="comercial">Comercial</option>
+              <option value="geral">Geral</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Participantes / Responsável</span>
+          <input type="text" id="agParticipants" placeholder="Ex.: Diretoria, TI" />
+        </label>
+        <label class="field">
+          <span>Pauta / Observações</span>
+          <textarea id="agNotes" rows="3" placeholder="Pontos principais ou contexto…"></textarea>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="agDiscreet" />
+          <span>Modo discreto (oculta o título em alertas na tela compartilhada)</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-subtle" id="btnCancelAgendaModal">Cancelar</button>
+        <button class="btn btn-primary" id="btnSaveAgendaItem">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastContainer"></div>
+  <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
+  <script src="/static/app.js?v=7"></script>
+</body>
+</html>

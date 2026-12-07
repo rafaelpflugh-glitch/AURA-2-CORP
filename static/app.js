@@ -1,0 +1,2044 @@
+/* CPA Copilot — Interface Minimalista com Recursos Corporativos */
+
+const LENS_SHORT_NAMES = {
+  solucoes_digitais: "Soluções Digitais",
+  qualidade_processos: "Qualidade & Processos",
+  executiva: "Executiva",
+  comercial: "Comercial",
+  geral: "Geral",
+};
+
+const RESOLUTION_CYCLE = {
+  aprovada: "pendente",
+  pendente: "revisitar",
+  revisitar: "aprovada",
+};
+
+const state = {
+  meetings: [],
+  agenda: [],
+  activeView: "meetings", // meetings | agenda
+  agendaFilter: "upcoming", // upcoming | today | done | all | date
+  selectedDate: null,
+  calCursor: new Date(),
+  editingAgendaId: null,
+  pendingAgendaMeetingId: null,
+  currentMeeting: null,
+  config: null,
+  audioSource: "mic",
+  selectedMicId: "",
+  isListening: false,
+  audioCtx: null,
+  mediaStreams: [],
+  processorNode: null,
+  mediaRecorder: null,
+  recordedChunks: [],
+  ws: null,
+  speechRec: null,
+  micTestStream: null,
+  micTestRaf: null,
+  autoAnalyzeTimer: null,
+  segmentsAtLastAnalysis: 0,
+  analyzing: false,
+  transcriptFilter: "",
+};
+
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toast(msg, type = "info") {
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  $("toastContainer").appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+function setStatus(text, mode = "idle") {
+  if (state._busyTimer) {
+    clearInterval(state._busyTimer);
+    state._busyTimer = null;
+  }
+  $("statusText").textContent = text;
+  const dot = $("statusDot");
+  dot.className = "status-dot";
+  if (mode !== "idle") dot.classList.add(mode);
+
+  if (mode === "busy") {
+    const start = Date.now();
+    state._busyTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - start) / 1000);
+      if (sec >= 2) $("statusText").textContent = `${text} (${sec}s)`;
+    }, 1000);
+  }
+}
+
+async function api(path, options = {}) {
+  const resp = await fetch(path, options);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.detail || `Erro HTTP ${resp.status}`);
+  return data;
+}
+
+// Renderizador seguro de Markdown para a Ata Final
+function renderMarkdown(md) {
+  const lines = escapeHtml(md || "").split(/\r?\n/);
+  let html = "";
+  let inList = false;
+  let inTable = false;
+
+  const inline = (t) =>
+    t
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  const closeBlocks = () => {
+    if (inList) { html += "</ul>"; inList = false; }
+    if (inTable) { html += "</tbody></table>"; inTable = false; }
+  };
+
+  for (const rawLine of lines) {
+    const raw = rawLine.trim();
+    if (!raw) { closeBlocks(); continue; }
+
+    if (raw.startsWith("|") && raw.endsWith("|")) {
+      const cells = raw.slice(1, -1).split("|").map((c) => c.trim());
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      if (!inTable) {
+        if (inList) { html += "</ul>"; inList = false; }
+        inTable = true;
+        html += "<table><thead><tr>" + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>";
+      } else {
+        html += "<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>";
+      }
+      continue;
+    }
+
+    if (inTable) { html += "</tbody></table>"; inTable = false; }
+
+    if (raw.startsWith("### ")) { closeBlocks(); html += `<h3>${inline(raw.slice(4))}</h3>`; }
+    else if (raw.startsWith("## ")) { closeBlocks(); html += `<h2>${inline(raw.slice(3))}</h2>`; }
+    else if (raw.startsWith("# ")) { closeBlocks(); html += `<h1>${inline(raw.slice(2))}</h1>`; }
+    else if (/^[-*]\s+/.test(raw)) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${inline(raw.replace(/^[-*]\s+/, ""))}</li>`;
+    } else {
+      closeBlocks();
+      html += `<p>${inline(raw)}</p>`;
+    }
+  }
+  closeBlocks();
+  return html;
+}
+
+// ─── Inicialização ───────────────────────────────────────────────────────────
+
+async function init() {
+  initTooltips();
+  bindEvents();
+  await loadAppConfig();
+  await Promise.all([refreshMeetingsList(), refreshAgenda()]);
+
+  if (state.meetings.length > 0) {
+    await selectMeeting(state.meetings[0].id);
+  } else {
+    await createNewMeeting();
+  }
+  setInterval(updateUpcomingReminder, 60000);
+}
+
+// ─── Tooltips discretos ao passar o mouse ────────────────────────────────────
+
+function initTooltips() {
+  const tipEl = $("floatingTip");
+  if (!tipEl) return;
+
+  let showTimer = null;
+  let activeTarget = null;
+
+  const hide = () => {
+    clearTimeout(showTimer);
+    activeTarget = null;
+    tipEl.classList.remove("visible");
+    tipEl.classList.add("hidden");
+  };
+
+  const position = (target) => {
+    const rect = target.getBoundingClientRect();
+    tipEl.classList.remove("hidden");
+    const tipRect = tipEl.getBoundingClientRect();
+    const gap = 8;
+
+    let top = rect.bottom + gap;
+    if (top + tipRect.height > window.innerHeight - 10) {
+      top = Math.max(8, rect.top - tipRect.height - gap);
+    }
+
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(10, Math.min(left, window.innerWidth - tipRect.width - 10));
+
+    tipEl.style.top = `${Math.round(top)}px`;
+    tipEl.style.left = `${Math.round(left)}px`;
+  };
+
+  document.addEventListener("mouseover", (e) => {
+    const target = e.target.closest("[data-tip], [title]");
+    if (!target || target === activeTarget) return;
+
+    // Migra title nativo para data-tip para evitar o balão padrão feio do Windows
+    if (target.hasAttribute("title") && !target.hasAttribute("data-tip")) {
+      const t = target.getAttribute("title");
+      if (t) target.setAttribute("data-tip", t);
+      target.removeAttribute("title");
+    } else if (target.hasAttribute("title")) {
+      target.removeAttribute("title");
+    }
+
+    const text = (target.getAttribute("data-tip") || "").trim();
+    if (!text) return;
+
+    clearTimeout(showTimer);
+    activeTarget = target;
+    showTimer = setTimeout(() => {
+      if (activeTarget !== target) return;
+      tipEl.textContent = text;
+      position(target);
+      requestAnimationFrame(() => tipEl.classList.add("visible"));
+    }, 320);
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    if (!activeTarget) return;
+    const related = e.relatedTarget;
+    if (related && activeTarget.contains(related)) return;
+    hide();
+  });
+
+  document.addEventListener("mousedown", hide);
+  document.addEventListener("scroll", hide, true);
+  window.addEventListener("blur", hide);
+}
+
+async function loadAppConfig() {
+  state.config = await api("/api/config");
+  const labels = { gemini: "Gemini", claude: "Claude", openai_compat: "Local" };
+  $("providerLabel").textContent = labels[state.config.ai_provider] || state.config.ai_provider;
+}
+
+// ─── Reuniões ────────────────────────────────────────────────────────────────
+
+async function refreshMeetingsList() {
+  state.meetings = await api("/api/meetings");
+  const container = $("meetingList");
+  container.innerHTML = "";
+
+  for (const m of state.meetings) {
+    const item = document.createElement("div");
+    item.className = "meeting-item" + (state.currentMeeting?.id === m.id ? " active" : "");
+    const dateLabel = (m.created_at || "").slice(0, 10).split("-").reverse().join("/");
+    item.innerHTML = `
+      <div class="meeting-item-title">${escapeHtml(m.title)}</div>
+      <div class="meeting-item-meta">${dateLabel || "Hoje"}${m.has_minutes ? " · Ata" : ""}${m.local_only ? " · Local" : ""}</div>
+      <button class="meeting-delete-btn" title="Excluir">✕</button>
+    `;
+    item.addEventListener("click", (e) => {
+      if (e.target.classList.contains("meeting-delete-btn")) return;
+      selectMeeting(m.id);
+    });
+    item.querySelector(".meeting-delete-btn").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Excluir "${m.title}"?`)) return;
+      await api(`/api/meetings/${m.id}`, { method: "DELETE" });
+      if (state.currentMeeting?.id === m.id) state.currentMeeting = null;
+      await refreshMeetingsList();
+      if (!state.currentMeeting) {
+        if (state.meetings.length) await selectMeeting(state.meetings[0].id);
+        else await createNewMeeting();
+      }
+    });
+    container.appendChild(item);
+  }
+}
+
+async function createNewMeeting(title = "") {
+  if (state.isListening) stopListening();
+  const created = await api("/api/meetings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, mode: "presencial", participants: "" }),
+  });
+  state.currentMeeting = created;
+  state.segmentsAtLastAnalysis = 0;
+  if (state.activeView !== "meetings") switchMainView("meetings");
+  await refreshMeetingsList();
+  renderCurrentMeeting();
+}
+
+async function selectMeeting(meetingId) {
+  if (state.isListening) stopListening();
+  state.currentMeeting = await api(`/api/meetings/${meetingId}`);
+  state.segmentsAtLastAnalysis = (state.currentMeeting.transcript || []).length;
+  closeMinutesEditor();
+  if (state.activeView !== "meetings") switchMainView("meetings");
+  renderCurrentMeeting();
+  await refreshMeetingsList();
+}
+
+async function patchCurrentMeeting(payload) {
+  if (!state.currentMeeting) return;
+  const updated = await api(`/api/meetings/${state.currentMeeting.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  state.currentMeeting = updated;
+  renderLensChip();
+  await refreshMeetingsList();
+}
+
+// ─── Renderização ────────────────────────────────────────────────────────────
+
+function renderLensChip() {
+  const m = state.currentMeeting;
+  if (!m) return;
+  const lens = m.lens || "solucoes_digitais";
+  $("lensLabel").textContent = (m.local_only ? "100% Local · " : "") + (LENS_SHORT_NAMES[lens] || lens);
+  $("btnLensMenu").classList.toggle("local-locked", Boolean(m.local_only));
+  $("chkLocalOnly").checked = Boolean(m.local_only);
+  $("lensMenu").querySelectorAll("[data-lens]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.lens === lens);
+  });
+}
+
+function renderCurrentMeeting() {
+  const m = state.currentMeeting;
+  if (!m) return;
+  $("meetingTitle").value = m.title || "";
+  renderLensChip();
+  renderAttachments(m.attachments || []);
+  renderTranscript(m.transcript || []);
+  renderAnalysis(m.live_analysis || {});
+  renderChat(m.chat_history || []);
+  renderMinutes(m.final_minutes);
+  renderDeliverables(m.deliverables || {});
+}
+
+function renderAttachments(attachments) {
+  const bar = $("attachmentsBar");
+  if (!attachments.length) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = attachments
+    .map(
+      (a) => `
+      <span class="att-chip" title="${a.chars || 0} caracteres indexados no contexto">
+        <span>${escapeHtml(a.filename)}</span>
+        <button data-del-att="${escapeHtml(a.id)}" title="Remover anexo">✕</button>
+      </span>`
+    )
+    .join("");
+  bar.querySelectorAll("[data-del-att]").forEach((btn) => {
+    btn.addEventListener("click", () => handleDeleteAttachment(btn.dataset.delAtt));
+  });
+}
+
+function renderTranscript(segments) {
+  const feed = $("transcriptFeed");
+  $("segmentCount").textContent = segments.length;
+  $("transcriptTools").classList.toggle("hidden", segments.length === 0);
+
+  if (!segments.length) {
+    feed.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Nenhuma fala registrada</div>
+        Clique em <strong>Gravar</strong> para iniciar a escuta ou escreva uma nota abaixo.
+      </div>`;
+    return;
+  }
+
+  const q = state.transcriptFilter.trim().toLowerCase();
+  const visible = q
+    ? segments.filter(
+        (s) =>
+          (s.text || "").toLowerCase().includes(q) ||
+          (s.speaker || "").toLowerCase().includes(q)
+      )
+    : segments;
+
+  feed.innerHTML = visible
+    .map(
+      (s) => `
+      <div class="transcript-row" data-seg-id="${escapeHtml(s.id)}">
+        <div class="transcript-meta">
+          <button class="speaker-btn" data-speaker="${escapeHtml(s.speaker || "Sala")}" title="Clique para renomear este participante">${escapeHtml(s.speaker || "Sala")}</button>
+          <span>${escapeHtml(s.time || "")}</span>
+          <button class="seg-del-btn" data-del-seg="${escapeHtml(s.id)}" title="Remover fala">✕</button>
+        </div>
+        <div class="transcript-body">${escapeHtml(s.text)}</div>
+      </div>`
+    )
+    .join("");
+
+  feed.querySelectorAll(".speaker-btn").forEach((btn) => {
+    btn.addEventListener("click", () => handleRenameSpeaker(btn.dataset.speaker));
+  });
+  feed.querySelectorAll(".seg-del-btn").forEach((btn) => {
+    btn.addEventListener("click", () => handleDeleteSegment(btn.dataset.delSeg));
+  });
+
+  if (!q) feed.scrollTop = feed.scrollHeight;
+}
+
+function renderAnalysis(analysis) {
+  const org = $("orgContent");
+  const radar = $("radarContent");
+
+  $("lastUpdateText").textContent = analysis?.updated_at ? `Atualizado ${analysis.updated_at}` : "";
+
+  const redacted = analysis?.redacted_count || 0;
+  const shieldEl = $("shieldBadge");
+  if (redacted > 0) {
+    shieldEl.textContent = `LGPD · ${redacted} protegido(s)`;
+    shieldEl.classList.remove("hidden");
+  } else {
+    shieldEl.classList.add("hidden");
+  }
+
+  if (!analysis || !analysis.summary) {
+    org.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Pronto para acompanhar a reunião</div>
+        Clique em <strong>Gravar</strong> para escutar a sala, ou importe um áudio pelo menu ao lado.
+        <br />
+        <button class="empty-action" id="btnInlineDemo">Testar com uma reunião de exemplo</button>
+      </div>`;
+    const demoBtn = $("btnInlineDemo");
+    if (demoBtn) demoBtn.addEventListener("click", loadDemoMeeting);
+
+    radar.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Possibilidades & Insights</div>
+        Durante a conversa, novas oportunidades, perguntas estratégicas e alertas aparecem aqui conforme a lente ativa.
+      </div>`;
+    return;
+  }
+
+  // Esquerda: Resumo, Resoluções (clicáveis), Tópicos, Ideias, Encaminhamentos
+  let orgHtml = `<div class="doc-section"><div class="summary-lead">${escapeHtml(analysis.summary)}</div></div>`;
+
+  if (analysis.resolutions?.length) {
+    orgHtml += `<div class="doc-section"><div class="doc-label">Resoluções (clique no status para alternar)</div>`;
+    for (const r of analysis.resolutions) {
+      const cls = r.status === "aprovada" ? "pill-high" : r.status === "revisitar" ? "pill-warn" : "";
+      orgHtml += `
+        <div class="clean-item">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(r.title)}</span>
+            <button class="pill pill-btn ${cls}" data-res-id="${escapeHtml(r.id)}" data-res-status="${escapeHtml(r.status)}">${escapeHtml(r.status)}</button>
+          </div>
+          ${r.rationale ? `<div class="clean-item-desc">${escapeHtml(r.rationale)}</div>` : ""}
+          ${(r.owner || r.deadline) ? `<div class="clean-item-sub">${escapeHtml(r.owner || "")}${r.deadline ? ` · ${escapeHtml(r.deadline)}` : ""}</div>` : ""}
+        </div>`;
+    }
+    orgHtml += `</div>`;
+  }
+
+  if (analysis.topics?.length) {
+    orgHtml += `<div class="doc-section"><div class="doc-label">Tópicos</div>`;
+    for (const t of analysis.topics) {
+      const pts = (t.key_points || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
+      const st = (t.status || "").replace("_", " ");
+      orgHtml += `
+        <div class="clean-item">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(t.title)}</span>
+            <span class="pill ${t.status === "decidido" ? "pill-high" : ""}">${escapeHtml(st)}</span>
+          </div>
+          ${pts ? `<ul>${pts}</ul>` : ""}
+        </div>`;
+    }
+    orgHtml += `</div>`;
+  }
+
+  if (analysis.ideas?.length) {
+    orgHtml += `<div class="doc-section"><div class="doc-label">Ideias capturadas</div>`;
+    for (const idea of analysis.ideas) {
+      orgHtml += `
+        <div class="clean-item">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(idea.title)}</span>
+            <span class="pill">${escapeHtml(idea.category || "Geral")}</span>
+          </div>
+          <div class="clean-item-desc">${escapeHtml(idea.description)}</div>
+        </div>`;
+    }
+    orgHtml += `</div>`;
+  }
+
+  if (analysis.action_items?.length) {
+    orgHtml += `<div class="doc-section"><div class="doc-label">Encaminhamentos</div>`;
+    for (let i = 0; i < analysis.action_items.length; i++) {
+      const act = analysis.action_items[i];
+      orgHtml += `
+        <div class="clean-item">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(act.task)}</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button class="pill pill-btn" data-add-agenda-idx="${i}" title="Agendar prazo ou acompanhamento">+ Agenda</button>
+              <span class="pill ${act.priority === "alta" ? "pill-warn" : ""}">${escapeHtml(act.priority || "média")}</span>
+            </div>
+          </div>
+          <div class="clean-item-desc">${escapeHtml(act.owner || "A definir")}${act.deadline ? ` · ${escapeHtml(act.deadline)}` : ""}</div>
+        </div>`;
+    }
+    orgHtml += `</div>`;
+  }
+  org.innerHTML = orgHtml;
+
+  org.querySelectorAll("[data-res-id]").forEach((btn) => {
+    btn.addEventListener("click", () => handleCycleResolution(btn.dataset.resId, btn.dataset.resStatus));
+  });
+  org.querySelectorAll("[data-add-agenda-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = (analysis.action_items || [])[Number(btn.dataset.addAgendaIdx)];
+      if (!act) return;
+      openAgendaModal({
+        title: act.task,
+        kind: "prazo",
+        participants: act.owner || "",
+        notes: `Origem: ${state.currentMeeting?.title || "Reunião"}${act.deadline ? ` · Prazo mencionado: ${act.deadline}` : ""}`,
+        meeting_id: state.currentMeeting?.id || null,
+      });
+    });
+  });
+
+  // Direita: Possibilidades, Perguntas, Pontos de atenção
+  let radarHtml = "";
+  if (analysis.memory_followups?.length) {
+    radarHtml += `<div class="doc-section"><div class="doc-label">Continuidade de reuniões anteriores</div><ul class="simple-list list-accent">`;
+    for (const mf of analysis.memory_followups) radarHtml += `<li>${escapeHtml(mf)}</li>`;
+    radarHtml += `</ul></div>`;
+  }
+
+  if (analysis.possibilities?.length) {
+    radarHtml += `<div class="doc-section"><div class="doc-label">Possibilidades identificadas</div>`;
+    for (const pos of analysis.possibilities) {
+      radarHtml += `
+        <div class="clean-item">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(pos.title)}</span>
+            <span class="pill ${pos.impact === "alto" ? "pill-high" : ""}">Impacto ${escapeHtml(pos.impact || "médio")}</span>
+          </div>
+          <div class="clean-item-desc">${escapeHtml(pos.why_it_fits)}</div>
+          <div class="clean-item-sub"><strong>Piloto:</strong> ${escapeHtml(pos.suggested_pilot)}</div>
+        </div>`;
+    }
+    radarHtml += `</div>`;
+  }
+
+  if (analysis.suggested_questions?.length) {
+    radarHtml += `<div class="doc-section"><div class="doc-label">Perguntas sugeridas</div><ul class="simple-list list-accent">`;
+    for (const q of analysis.suggested_questions) radarHtml += `<li>${escapeHtml(q)}</li>`;
+    radarHtml += `</ul></div>`;
+  }
+
+  if (analysis.risks_and_watchouts?.length) {
+    radarHtml += `<div class="doc-section"><div class="doc-label">Pontos de atenção</div><ul class="simple-list list-warn">`;
+    for (const r of analysis.risks_and_watchouts) radarHtml += `<li>${escapeHtml(r)}</li>`;
+    radarHtml += `</ul></div>`;
+  }
+
+  radar.innerHTML = radarHtml || `<div class="empty">Nenhuma possibilidade identificada ainda.</div>`;
+}
+
+function renderChat(history) {
+  const feed = $("chatFeed");
+  if (!history.length) {
+    feed.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Conversa & Comandos</div>
+        Pergunte sobre a reunião ou fale algo como <em>"tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde"</em> — o copiloto já cria na Agenda.
+      </div>`;
+    return;
+  }
+  const kindLabel = { reuniao: "Reunião", prazo: "Prazo", lembrete: "Lembrete", tarefa: "Tarefa" };
+  feed.innerHTML = history
+    .map((msg) => {
+      const actions = msg.actions || [];
+      const chipsHtml = actions.length
+        ? `<div class="action-chips">${actions
+            .map((a) => {
+              const dt = a.date ? ` · ${a.date.split("-").reverse().slice(0, 2).join("/")}${a.time ? ` ${a.time}` : ""}` : "";
+              return `<button class="action-chip" data-open-agenda="1">✓ ${escapeHtml(kindLabel[a.kind] || a.kind)} · ${escapeHtml(a.title)}${escapeHtml(dt)}</button>`;
+            })
+            .join("")}</div>`
+        : "";
+      return `
+      <div class="chat-msg ${msg.role}">
+        <div>${escapeHtml(msg.text)}</div>
+        ${chipsHtml}
+        <div class="chat-time">${escapeHtml(msg.time || "")}</div>
+      </div>`;
+    })
+    .join("");
+  feed.querySelectorAll("[data-open-agenda]").forEach((btn) => {
+    btn.addEventListener("click", () => switchMainView("agenda"));
+  });
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderMinutes(minutes) {
+  const container = $("minutesContent");
+  const hasMinutes = Boolean(minutes?.markdown);
+  if (!hasMinutes) {
+    container.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Ata ainda não gerada</div>
+        Ao encerrar a reunião, clique em <strong>Gerar Ata</strong> no topo.
+      </div>`;
+    updateMinutesToolbar();
+    return;
+  }
+  container.innerHTML = renderMarkdown(minutes.markdown);
+  updateMinutesToolbar();
+}
+
+function updateMinutesToolbar() {
+  const isMinutesTab = $("tabLeftMinutes").classList.contains("active");
+  const hasMinutes = Boolean(state.currentMeeting?.final_minutes?.markdown);
+  $("minutesToolbar").classList.toggle("hidden", !(isMinutesTab && hasMinutes));
+}
+
+function openMinutesEditor() {
+  const md = state.currentMeeting?.final_minutes?.markdown || "";
+  $("minutesEditorArea").value = md;
+  $("minutesContent").classList.add("hidden");
+  $("minutesEditorWrap").classList.remove("hidden");
+}
+
+function closeMinutesEditor() {
+  $("minutesEditorWrap").classList.add("hidden");
+  $("minutesContent").classList.remove("hidden");
+}
+
+function switchLeftTab(tab) {
+  const map = {
+    notes: ["tabLeftNotes", "viewNotes"],
+    transcript: ["tabLeftTranscript", "viewTranscript"],
+    minutes: ["tabLeftMinutes", "viewMinutes"],
+    deliverables: ["tabLeftDeliverables", "viewDeliverables"],
+  };
+  for (const [k, [btnId, viewId]] of Object.entries(map)) {
+    $(btnId).classList.toggle("active", k === tab);
+    $(viewId).classList.toggle("active", k === tab);
+  }
+  updateMinutesToolbar();
+}
+
+async function renderDeliverables(deliverables) {
+  const container = $("deliverablesContent");
+  const keys = ["flowchart", "raci", "followup"].filter((k) => deliverables && deliverables[k]);
+
+  if (!keys.length) {
+    container.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Entregáveis prontos em 1 clique</div>
+        Gere um <strong>Fluxograma visual</strong> do processo discutido, uma <strong>Matriz RACI</strong> (quem faz o quê) ou um <strong>Follow-up</strong> pronto para WhatsApp e e-mail.
+      </div>`;
+    return;
+  }
+
+  let html = "";
+  for (const k of keys) {
+    const d = deliverables[k];
+    if (k === "flowchart") {
+      const bots = (d.bottlenecks || []).map((b) => `<li>${escapeHtml(b)}</li>`).join("");
+      const imps = (d.improvements || []).map((b) => `<li>${escapeHtml(b)}</li>`).join("");
+      html += `
+        <div class="deliverable-card">
+          <div class="deliverable-head">
+            <span class="deliverable-title">${escapeHtml(d.title || "Fluxograma de Processo")}</span>
+            <div class="deliverable-actions">
+              <button class="btn-link" id="btnDownloadSvg">Baixar SVG</button>
+              <button class="btn-link" data-copy-deliv="flowchart">Copiar código</button>
+            </div>
+          </div>
+          ${d.summary ? `<p class="clean-item-desc">${escapeHtml(d.summary)}</p>` : ""}
+          <div class="mermaid-stage" id="mermaidStage"><pre class="mermaid-fallback">${escapeHtml(d.mermaid_code || "")}</pre></div>
+          ${bots ? `<div class="doc-section"><div class="doc-label">Gargalos identificados</div><ul class="simple-list list-warn">${bots}</ul></div>` : ""}
+          ${imps ? `<div class="doc-section"><div class="doc-label">Melhorias sugeridas</div><ul class="simple-list list-accent">${imps}</ul></div>` : ""}
+        </div>`;
+    } else {
+      html += `
+        <div class="deliverable-card">
+          <div class="deliverable-head">
+            <span class="deliverable-title">${escapeHtml(d.title || k)}</span>
+            <div class="deliverable-actions">
+              <button class="btn-link" data-copy-deliv="${k}">Copiar</button>
+            </div>
+          </div>
+          <div class="minutes-doc">${renderMarkdown(d.markdown || "")}</div>
+        </div>`;
+    }
+  }
+
+  container.innerHTML = html;
+
+  // Renderiza o Fluxograma Mermaid em SVG real
+  if (deliverables.flowchart?.mermaid_code && window.mermaid) {
+    try {
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: "dark",
+        themeVariables: {
+          darkMode: true,
+          background: "#0e1014",
+          primaryColor: "#1a1e26",
+          primaryTextColor: "#eceff4",
+          primaryBorderColor: "#1d74b8",
+          lineColor: "#6c7686",
+          fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
+        },
+      });
+      const renderId = "flow_" + Date.now();
+      const { svg } = await window.mermaid.render(renderId, deliverables.flowchart.mermaid_code);
+      const stage = $("mermaidStage");
+      if (stage) stage.innerHTML = svg;
+    } catch (_) {
+      // Mantém o código limpo no fallback se houver sintaxe inesperada ou modo offline
+    }
+  }
+
+  container.querySelectorAll("[data-copy-deliv]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const item = deliverables[btn.dataset.copyDeliv];
+      const txt = item?.mermaid_code || item?.markdown || "";
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt);
+      toast("Copiado para a área de transferência.", "success");
+    });
+  });
+
+  const dlSvg = $("btnDownloadSvg");
+  if (dlSvg) {
+    dlSvg.addEventListener("click", () => {
+      const svgEl = $("mermaidStage")?.querySelector("svg");
+      if (!svgEl) {
+        toast("Diagrama SVG ainda não renderizado.", "error");
+        return;
+      }
+      const blob = new Blob([svgEl.outerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fluxograma_cpa.svg";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+}
+
+async function handleAttachDocument(file) {
+  if (!file || !state.currentMeeting) return;
+  setStatus(`Lendo ${file.name}…`, "busy");
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/attachments`, { method: "POST", body: form });
+    state.currentMeeting.attachments = state.currentMeeting.attachments || [];
+    state.currentMeeting.attachments.push(res.attachment);
+    renderAttachments(state.currentMeeting.attachments);
+    setStatus("Pronto", "idle");
+    toast(`Documento anexado: ${res.attachment.filename}`, "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  }
+}
+
+async function handleDeleteAttachment(attId) {
+  if (!state.currentMeeting || !attId) return;
+  try {
+    await api(`/api/meetings/${state.currentMeeting.id}/attachments/${attId}`, { method: "DELETE" });
+    state.currentMeeting.attachments = (state.currentMeeting.attachments || []).filter((a) => a.id !== attId);
+    renderAttachments(state.currentMeeting.attachments);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function runDeliverable(kind) {
+  if (!state.currentMeeting) return;
+  const labelMap = { flowchart: "Fluxograma", raci: "Matriz RACI", followup: "Follow-up" };
+  setStatus(`Gerando ${labelMap[kind] || kind}…`, "busy");
+  document.querySelectorAll("[data-deliv]").forEach((b) => { b.disabled = true; });
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/deliverable`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind }),
+    });
+    state.currentMeeting.deliverables = state.currentMeeting.deliverables || {};
+    state.currentMeeting.deliverables[kind] = res;
+    switchLeftTab("deliverables");
+    await renderDeliverables(state.currentMeeting.deliverables);
+    setStatus("Pronto", "idle");
+    toast(`${labelMap[kind]} pronto!`, "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  } finally {
+    document.querySelectorAll("[data-deliv]").forEach((b) => { b.disabled = false; });
+  }
+}
+
+function switchRightTab(tab) {
+  const isRadar = tab === "radar";
+  $("tabRightRadar").classList.toggle("active", isRadar);
+  $("tabRightChat").classList.toggle("active", !isRadar);
+  $("viewRadar").classList.toggle("active", isRadar);
+  $("viewChat").classList.toggle("active", !isRadar);
+}
+
+// ─── Hardware de Microfone & Teste ───────────────────────────────────────────
+
+async function detectMicrophones() {
+  try {
+    const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+    tmp.getTracks().forEach((t) => t.stop());
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices.filter((d) => d.kind === "audioinput");
+    const sel = $("micDeviceSelect");
+    sel.innerHTML = `<option value="">Padrão do sistema</option>`;
+    for (const d of mics) {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Microfone ${sel.options.length}`;
+      if (d.deviceId === state.selectedMicId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    toast(`${mics.length} microfone(s) detectado(s).`, "info");
+  } catch (err) {
+    toast("Permita o acesso ao microfone no navegador.", "error");
+  }
+}
+
+async function toggleMicTest() {
+  if (state.micTestStream) {
+    stopMicTest();
+    return;
+  }
+  try {
+    const constraints = state.selectedMicId ? { audio: { deviceId: { exact: state.selectedMicId } } } : { audio: true };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    state.micTestStream = stream;
+    $("btnTestMic").textContent = "Parar teste";
+
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    const tick = () => {
+      if (!state.micTestStream) {
+        ctx.close().catch(() => {});
+        return;
+      }
+      analyser.getByteFrequencyData(data);
+      const avg = data.reduce((a, b) => a + b, 0) / data.length;
+      $("micTestBar").style.width = `${Math.min(100, Math.round(avg * 1.8))}%`;
+      state.micTestRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (err) {
+    toast("Não foi possível testar o microfone.", "error");
+  }
+}
+
+function stopMicTest() {
+  if (state.micTestRaf) cancelAnimationFrame(state.micTestRaf);
+  state.micTestRaf = null;
+  if (state.micTestStream) {
+    state.micTestStream.getTracks().forEach((t) => t.stop());
+    state.micTestStream = null;
+  }
+  $("micTestBar").style.width = "0%";
+  $("btnTestMic").textContent = "Testar mic";
+}
+
+// ─── Escuta & Gravação Integral ──────────────────────────────────────────────
+
+function downsampleTo16kPCM(float32Array, inputSampleRate) {
+  const targetRate = 16000;
+  let samples = float32Array;
+  if (inputSampleRate !== targetRate) {
+    const ratio = inputSampleRate / targetRate;
+    const newLength = Math.round(float32Array.length / ratio);
+    samples = new Float32Array(newLength);
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+    while (offsetResult < samples.length) {
+      const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+      let accum = 0;
+      let count = 0;
+      for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Array.length; i++) {
+        accum += float32Array[i];
+        count++;
+      }
+      samples[offsetResult] = count ? accum / count : 0;
+      offsetResult++;
+      offsetBuffer = nextOffsetBuffer;
+    }
+  }
+  const pcm16 = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return pcm16.buffer;
+}
+
+function startFullAudioRecorder(stream) {
+  try {
+    state.recordedChunks = [];
+    const options = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 32000 }
+      : { audioBitsPerSecond: 32000 };
+    const mr = new MediaRecorder(stream, options);
+    mr.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
+    };
+    mr.start(3000);
+    state.mediaRecorder = mr;
+  } catch (_) {
+    state.mediaRecorder = null;
+  }
+}
+
+async function stopAndSaveFullAudio(meetingId) {
+  const mr = state.mediaRecorder;
+  state.mediaRecorder = null;
+  if (!mr || mr.state === "inactive") return;
+
+  await new Promise((resolve) => {
+    mr.onstop = resolve;
+    try { mr.stop(); } catch (_) { resolve(); }
+  });
+
+  if (!state.recordedChunks.length || !meetingId) return;
+  const blob = new Blob(state.recordedChunks, { type: "audio/webm" });
+  state.recordedChunks = [];
+  if (blob.size < 2000) return;
+
+  try {
+    const form = new FormData();
+    form.append("file", blob, "recording.webm");
+    await api(`/api/meetings/${meetingId}/save-audio`, { method: "POST", body: form });
+    if (state.currentMeeting?.id === meetingId) {
+      state.currentMeeting.has_audio = true;
+    }
+  } catch (_) {}
+}
+
+async function startListening() {
+  if (!state.currentMeeting) return;
+  stopMicTest();
+  const engine = state.config?.live_transcription_mode || "gemini_live";
+  const source = state.audioSource;
+
+  if (engine === "browser") {
+    startBrowserSpeech();
+    return;
+  }
+
+  try {
+    setStatus("Conectando…", "busy");
+    const streams = [];
+
+    if (source === "mic" || source === "both") {
+      const audioConstraint = state.selectedMicId
+        ? { deviceId: { exact: state.selectedMicId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      streams.push(await navigator.mediaDevices.getUserMedia({ audio: audioConstraint }));
+    }
+    if (source === "system" || source === "both") {
+      const sysStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      sysStream.getVideoTracks().forEach((t) => t.stop());
+      if (!sysStream.getAudioTracks().length) {
+        throw new Error("Marque 'Compartilhar áudio' ao selecionar a janela ou guia.");
+      }
+      streams.push(sysStream);
+    }
+
+    state.mediaStreams = streams;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioCtx();
+    state.audioCtx = audioCtx;
+
+    const merger = audioCtx.createGain();
+    const recordDest = audioCtx.createMediaStreamDestination();
+    for (const st of streams) audioCtx.createMediaStreamSource(st).connect(merger);
+    merger.connect(recordDest);
+    startFullAudioRecorder(recordDest.stream);
+
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    state.processorNode = processor;
+    merger.connect(processor);
+    processor.connect(audioCtx.destination);
+
+    const wsProto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${wsProto}://${location.host}/ws/live-transcribe/${state.currentMeeting.id}`);
+    ws.binaryType = "arraybuffer";
+    state.ws = ws;
+
+    ws.onopen = () => {
+      state.isListening = true;
+      updateListenButton(true);
+      startAutoAnalyzeLoop();
+    };
+
+    ws.onmessage = (evt) => {
+      const data = JSON.parse(evt.data);
+      if (data.type === "status") {
+        setStatus(data.status === "connected" ? "Ouvindo" : data.message, data.status === "connected" ? "live" : "busy");
+      } else if (data.type === "interim") {
+        $("interimBox").classList.remove("hidden");
+        $("interimText").textContent = data.text;
+      } else if (data.type === "final") {
+        $("interimBox").classList.add("hidden");
+        $("interimText").textContent = "";
+        if (data.segment && state.currentMeeting) {
+          state.currentMeeting.transcript.push(data.segment);
+          renderTranscript(state.currentMeeting.transcript);
+        }
+      } else if (data.type === "error") {
+        setStatus("Erro", "error");
+        toast(data.message, "error");
+        stopListening();
+      }
+    };
+
+    ws.onerror = () => {
+      toast("Falha na conexão de áudio ao vivo.", "error");
+      stopListening();
+    };
+    ws.onclose = () => { if (state.isListening) stopListening(); };
+
+    processor.onaudioprocess = (e) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(downsampleTo16kPCM(e.inputBuffer.getChannelData(0), audioCtx.sampleRate));
+      }
+    };
+  } catch (err) {
+    toast(err.message || "Não foi possível iniciar o áudio.", "error");
+    stopListening();
+  }
+}
+
+async function startBrowserSpeech() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    toast("Navegador sem suporte a reconhecimento de voz. Use Chrome/Edge ou Gemini Live.", "error");
+    return;
+  }
+
+  // Também grava o áudio localmente para permitir reprocessar em alta precisão depois
+  try {
+    const audioConstraint = state.selectedMicId ? { deviceId: { exact: state.selectedMicId } } : true;
+    const micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+    state.mediaStreams = [micStream];
+    startFullAudioRecorder(micStream);
+  } catch (_) {}
+
+  const rec = new SpeechRecognition();
+  rec.lang = "pt-BR";
+  rec.continuous = true;
+  rec.interimResults = true;
+  state.speechRec = rec;
+
+  rec.onstart = () => {
+    state.isListening = true;
+    updateListenButton(true);
+    setStatus("Ouvindo", "live");
+    startAutoAnalyzeLoop();
+  };
+
+  rec.onresult = async (event) => {
+    let interimStr = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const res = event.results[i];
+      const txt = res[0].transcript.trim();
+      if (res.isFinal && txt) {
+        $("interimBox").classList.add("hidden");
+        await appendTranscriptSegment(txt, "Sala", "browser");
+      } else {
+        interimStr += txt + " ";
+      }
+    }
+    if (interimStr.trim()) {
+      $("interimBox").classList.remove("hidden");
+      $("interimText").textContent = interimStr.trim();
+    }
+  };
+
+  rec.onend = () => {
+    if (state.isListening && state.speechRec === rec) {
+      try { rec.start(); } catch (_) {}
+    }
+  };
+
+  rec.start();
+}
+
+async function stopListening() {
+  const activeMeetingId = state.currentMeeting?.id;
+  state.isListening = false;
+  updateListenButton(false);
+  stopAutoAnalyzeLoop();
+  $("interimBox").classList.add("hidden");
+
+  if (state.speechRec) {
+    const rec = state.speechRec;
+    state.speechRec = null;
+    try { rec.stop(); } catch (_) {}
+  }
+  if (state.ws) {
+    try {
+      if (state.ws.readyState === WebSocket.OPEN) state.ws.send("STOP");
+      state.ws.close();
+    } catch (_) {}
+    state.ws = null;
+  }
+
+  await stopAndSaveFullAudio(activeMeetingId);
+
+  if (state.processorNode) {
+    try { state.processorNode.disconnect(); } catch (_) {}
+    state.processorNode = null;
+  }
+  if (state.audioCtx) {
+    try { state.audioCtx.close(); } catch (_) {}
+    state.audioCtx = null;
+  }
+  for (const st of state.mediaStreams) st.getTracks().forEach((t) => t.stop());
+  state.mediaStreams = [];
+  setStatus("Pronto", "idle");
+}
+
+function updateListenButton(active) {
+  $("btnToggleListen").classList.toggle("recording", active);
+  $("listenLabel").textContent = active ? "Parar" : "Gravar";
+}
+
+function startAutoAnalyzeLoop() {
+  stopAutoAnalyzeLoop();
+  const sec = state.config?.auto_analyze_interval_sec ?? 60;
+  if (sec <= 0) return;
+  state.autoAnalyzeTimer = setInterval(() => {
+    if (state.analyzing || !state.currentMeeting) return;
+    if ((state.currentMeeting.transcript || []).length > state.segmentsAtLastAnalysis) {
+      runLiveAnalysis(true);
+    }
+  }, Math.max(20, sec) * 1000);
+}
+
+function stopAutoAnalyzeLoop() {
+  if (state.autoAnalyzeTimer) {
+    clearInterval(state.autoAnalyzeTimer);
+    state.autoAnalyzeTimer = null;
+  }
+}
+
+// ─── Ações de Pós-Reunião & IA ───────────────────────────────────────────────
+
+async function appendTranscriptSegment(text, speaker = "Sala", source = "manual") {
+  if (!state.currentMeeting || !text.trim()) return;
+  const res = await api(`/api/meetings/${state.currentMeeting.id}/transcript`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ speaker, text, source }),
+  });
+  state.currentMeeting.transcript.push(res.segment);
+  renderTranscript(state.currentMeeting.transcript);
+}
+
+async function handleRenameSpeaker(oldName) {
+  if (!state.currentMeeting || !oldName) return;
+  const newName = prompt(`Renomear "${oldName}" em toda a reunião para:`, oldName);
+  if (!newName || newName.trim() === oldName) return;
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/rename-speaker`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_name: oldName, new_name: newName.trim() }),
+    });
+    state.currentMeeting = res.meeting;
+    renderCurrentMeeting();
+    toast(`${res.changed} fala(s) atualizada(s) para "${newName.trim()}".`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleDeleteSegment(segId) {
+  if (!state.currentMeeting || !segId) return;
+  try {
+    await api(`/api/meetings/${state.currentMeeting.id}/transcript/${segId}`, { method: "DELETE" });
+    state.currentMeeting.transcript = state.currentMeeting.transcript.filter((s) => s.id !== segId);
+    renderTranscript(state.currentMeeting.transcript);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleCycleResolution(resId, currentStatus) {
+  if (!state.currentMeeting || !resId) return;
+  const nextStatus = RESOLUTION_CYCLE[currentStatus] || "aprovada";
+  try {
+    await api(`/api/meetings/${state.currentMeeting.id}/resolutions/${resId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    for (const r of state.currentMeeting.live_analysis?.resolutions || []) {
+      if (r.id === resId) r.status = nextStatus;
+    }
+    renderAnalysis(state.currentMeeting.live_analysis);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function handleAudioUpload(file) {
+  if (!file || !state.currentMeeting) return;
+  setStatus("Transcrevendo…", "busy");
+  const form = new FormData();
+  form.append("file", file);
+
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/upload-audio`, { method: "POST", body: form });
+    state.currentMeeting = await api(`/api/meetings/${state.currentMeeting.id}`);
+    renderCurrentMeeting();
+    await refreshMeetingsList();
+    switchLeftTab("transcript");
+    setStatus("Pronto", "idle");
+    toast(`Áudio transcrito (${res.added_count} falas).`, "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  }
+}
+
+async function runLiveAnalysis(silent = false) {
+  if (!state.currentMeeting || state.analyzing) return;
+  state.analyzing = true;
+  $("btnAnalyzeNow").disabled = true;
+  if (!silent) setStatus("Analisando…", "busy");
+
+  try {
+    const analysis = await api(`/api/meetings/${state.currentMeeting.id}/analyze`, { method: "POST" });
+    state.currentMeeting.live_analysis = analysis;
+    state.segmentsAtLastAnalysis = (state.currentMeeting.transcript || []).length;
+    renderAnalysis(analysis);
+    setStatus(state.isListening ? "Ouvindo" : "Pronto", state.isListening ? "live" : "idle");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  } finally {
+    state.analyzing = false;
+    $("btnAnalyzeNow").disabled = false;
+  }
+}
+
+async function runFinalMinutes() {
+  if (!state.currentMeeting) return;
+  $("btnGenerateMinutes").disabled = true;
+  setStatus("Gerando ata…", "busy");
+
+  try {
+    const minutes = await api(`/api/meetings/${state.currentMeeting.id}/minutes`, { method: "POST" });
+    state.currentMeeting.final_minutes = minutes;
+    closeMinutesEditor();
+    renderMinutes(minutes);
+    switchLeftTab("minutes");
+    await refreshMeetingsList();
+    setStatus("Pronto", "idle");
+    toast("Ata executiva pronta.", "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  } finally {
+    $("btnGenerateMinutes").disabled = false;
+  }
+}
+
+async function saveEditedMinutes() {
+  if (!state.currentMeeting) return;
+  const md = $("minutesEditorArea").value;
+  try {
+    const updated = await api(`/api/meetings/${state.currentMeeting.id}/minutes`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: md }),
+    });
+    state.currentMeeting.final_minutes = updated;
+    closeMinutesEditor();
+    renderMinutes(updated);
+    toast("Ata salva.", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function runReprocess() {
+  if (!state.currentMeeting) return;
+  const focus = $("reprocessFocusInput").value.trim();
+  const retranscribe = $("reprocessRetranscribeChk").checked;
+  $("reprocessModal").classList.add("hidden");
+  setStatus("Reprocessando…", "busy");
+
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/reprocess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ focus, retranscribe_audio: retranscribe }),
+    });
+    state.currentMeeting = res.meeting;
+    renderCurrentMeeting();
+    switchLeftTab("minutes");
+    setStatus("Pronto", "idle");
+    toast("Reunião reprocessada com sucesso.", "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  }
+}
+
+async function sendChatQuestion(question) {
+  if (!state.currentMeeting || !question.trim()) return;
+  switchRightTab("chat");
+  $("btnSendChat").disabled = true;
+  const tempHistory = [...(state.currentMeeting.chat_history || []), { role: "user", text: question, time: "agora" }];
+  renderChat(tempHistory);
+
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    state.currentMeeting.chat_history = res.chat_history;
+    renderChat(res.chat_history);
+    if (res.executed_actions?.length) {
+      await refreshAgenda();
+      toast(`${res.executed_actions.length} item(ns) criado(s) automaticamente na Agenda.`, "success");
+    }
+  } catch (err) {
+    renderChat(state.currentMeeting.chat_history || []);
+    toast(err.message, "error");
+  } finally {
+    $("btnSendChat").disabled = false;
+  }
+}
+
+async function sendAgendaNaturalCommand(text) {
+  if (!text.trim()) return;
+  const btn = $("btnSendAgendaCommand");
+  const replyBox = $("agendaCommandReply");
+  btn.disabled = true;
+  replyBox.textContent = "Processando comando…";
+  replyBox.classList.remove("hidden");
+
+  try {
+    const res = await api("/api/assistant/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: text }),
+    });
+    replyBox.textContent = res.answer || "Concluído.";
+    await refreshAgenda();
+    if (res.executed_actions?.length) {
+      toast(`${res.executed_actions.length} item(ns) atualizado(s) na Agenda!`, "success");
+    }
+  } catch (err) {
+    replyBox.textContent = err.message;
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Microfone discreto para falar comandos diretamente ao Copiloto (Alt+A)
+let voiceCmdRec = null;
+
+function toggleVoiceCommand(targetMode) {
+  const isAgenda = targetMode === "agenda";
+  const btn = isAgenda ? $("btnVoiceAgenda") : $("btnVoiceChat");
+  const input = isAgenda ? $("agendaCommandInput") : $("chatInput");
+
+  if (voiceCmdRec) {
+    try { voiceCmdRec.stop(); } catch (_) {}
+    voiceCmdRec = null;
+    $("btnVoiceChat")?.classList.remove("listening");
+    $("btnVoiceAgenda")?.classList.remove("listening");
+    return;
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    toast("Use Chrome ou Edge para falar comandos por voz.", "error");
+    return;
+  }
+
+  const rec = new SpeechRecognition();
+  rec.lang = "pt-BR";
+  rec.continuous = false;
+  rec.interimResults = true;
+  voiceCmdRec = rec;
+
+  btn.classList.add("listening");
+  input.placeholder = "Ouvindo seu comando…";
+  let finalTranscript = "";
+
+  rec.onresult = (event) => {
+    let interim = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const t = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalTranscript += t + " ";
+      else interim += t;
+    }
+    input.value = (finalTranscript + interim).trim();
+  };
+
+  rec.onerror = (e) => {
+    if (e.error !== "no-speech") toast(`Microfone: ${e.error}`, "error");
+  };
+
+  rec.onend = () => {
+    voiceCmdRec = null;
+    btn.classList.remove("listening");
+    input.placeholder = isAgenda
+      ? "Fale ou digite… ex.: 'tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde'"
+      : "Pergunte ou peça algo (ex.: agendar reunião, criar lembrete)…";
+    const spoken = input.value.trim();
+    if (spoken) {
+      input.value = "";
+      if (isAgenda) sendAgendaNaturalCommand(spoken);
+      else sendChatQuestion(spoken);
+    }
+  };
+
+  rec.start();
+}
+
+async function exportMinutes() {
+  if (!state.currentMeeting) return;
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/export`, { method: "POST" });
+    toast(`Salvo em ${res.path}`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function loadDemoMeeting() {
+  await createNewMeeting("Reunião — Qualidade & Soluções Digitais CPA");
+  const demoLines = [
+    ["Diretoria", "Hoje grande parte da nossa receita ainda vem de impressão. Precisamos organizar nossos processos internos — fluxogramas, setores e qualidade — e avançar em soluções digitais recorrentes."],
+    ["TI", "O Trello funciona bem no fluxo de máquinas, mas com peças ninguém aderiu porque faltou processo definido. Além disso, clínicas da nossa base sofrem controlando geladeiras de vacina na mão."],
+    ["Técnico", "Já criamos ferramentas internas como o Printer Assistant, gerador de etiquetas e banco de part numbers. Podemos mapear o fluxo real de bancada/peças e testar um piloto de monitoramento IoT."],
+    ["Diretoria", "Aprovado! Vamos formalizar o fluxo piloto de bancada e peças em 30 dias e preparar o protótipo de telemetria para apresentar para dois clientes da casa."],
+  ];
+  for (const [spk, txt] of demoLines) {
+    await appendTranscriptSegment(txt, spk, "demo");
+  }
+  await refreshMeetingsList();
+  switchLeftTab("transcript");
+  toast("Exemplo carregado. Clique em 'Analisar' no topo.", "success");
+}
+
+// ─── Modais (Configurações, Celular QR Code, Reprocessar) ────────────────────
+
+function syncProviderPanels() {
+  const p = $("cfgProvider").value;
+  $("panelGemini").classList.toggle("hidden", p !== "gemini");
+  $("panelClaude").classList.toggle("hidden", p !== "claude");
+  $("panelOpenAI").classList.toggle("hidden", p !== "openai_compat");
+}
+
+async function openSettingsModal() {
+  const cfg = await api("/api/config");
+  state.config = cfg;
+
+  $("cfgProvider").value = cfg.ai_provider || "gemini";
+  syncProviderPanels();
+
+  $("cfgGeminiKey").value = "";
+  $("geminiKeyStatus").textContent = cfg.has_gemini_key ? `(salva: ${cfg.gemini_api_key_masked})` : "(não definida)";
+  $("cfgGeminiLiveModel").value = cfg.gemini_live_model || "gemini-3.5-flash-lite";
+  $("cfgGeminiDeepModel").value = cfg.gemini_deep_model || "gemini-3.5-flash-lite";
+
+  $("cfgClaudeKey").value = "";
+  $("claudeKeyStatus").textContent = cfg.has_claude_key ? `(salva: ${cfg.claude_api_key_masked})` : "";
+  $("cfgClaudeModel").value = cfg.claude_model || "claude-sonnet-4-20250514";
+
+  $("cfgOpenAIBaseUrl").value = cfg.openai_compat_base_url || "http://localhost:11434/v1";
+  $("cfgOpenAIKey").value = cfg.openai_compat_api_key || "ollama";
+  $("cfgOpenAIModel").value = cfg.openai_compat_model || "qwen2.5:14b";
+
+  $("cfgPrivacyShield").checked = cfg.privacy_shield_enabled !== false;
+  $("cfgCustomTerms").value = (cfg.custom_confidential_terms || []).join(", ");
+
+  $("cfgTranscribeMode").value = cfg.live_transcription_mode || "gemini_live";
+  $("cfgAutoInterval").value = cfg.auto_analyze_interval_sec ?? 60;
+  $("cfgParticipants").value = state.currentMeeting?.participants || "";
+  $("cfgExportFolder").value = cfg.export_folder || "";
+  $("cfgCompanyContext").value = cfg.company_context || "";
+  $("testConnStatus").textContent = "";
+
+  $("settingsModal").classList.remove("hidden");
+}
+
+function buildConfigPayload() {
+  const customTerms = $("cfgCustomTerms")
+    .value.split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const payload = {
+    ai_provider: $("cfgProvider").value,
+    gemini_live_model: $("cfgGeminiLiveModel").value.trim(),
+    gemini_deep_model: $("cfgGeminiDeepModel").value.trim(),
+    claude_model: $("cfgClaudeModel").value.trim(),
+    openai_compat_base_url: $("cfgOpenAIBaseUrl").value.trim(),
+    openai_compat_api_key: $("cfgOpenAIKey").value.trim(),
+    openai_compat_model: $("cfgOpenAIModel").value.trim(),
+    privacy_shield_enabled: $("cfgPrivacyShield").checked,
+    custom_confidential_terms: customTerms,
+    live_transcription_mode: $("cfgTranscribeMode").value,
+    auto_analyze_interval_sec: parseInt($("cfgAutoInterval").value, 10) || 0,
+    export_folder: $("cfgExportFolder").value.trim(),
+    company_context: $("cfgCompanyContext").value.trim(),
+  };
+  if ($("cfgGeminiKey").value.trim()) payload.gemini_api_key = $("cfgGeminiKey").value.trim();
+  if ($("cfgClaudeKey").value.trim()) payload.claude_api_key = $("cfgClaudeKey").value.trim();
+  return payload;
+}
+
+async function saveSettingsModal(closeAfter = true) {
+  await api("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(buildConfigPayload()),
+  });
+
+  if (state.currentMeeting) {
+    await patchCurrentMeeting({ participants: $("cfgParticipants").value.trim() });
+  }
+
+  await loadAppConfig();
+  if (closeAfter) {
+    $("settingsModal").classList.add("hidden");
+    toast("Configurações salvas.", "success");
+  }
+}
+
+async function testConnection() {
+  $("testConnStatus").textContent = "Testando…";
+  try {
+    await saveSettingsModal(false);
+    const res = await api("/api/providers/test", { method: "POST" });
+    $("testConnStatus").textContent = `Conexão ${res.provider} OK`;
+    toast(`Conexão com ${res.provider} OK!`, "success");
+  } catch (err) {
+    $("testConnStatus").textContent = "Falhou";
+    toast(err.message, "error");
+  }
+}
+
+async function fetchModels() {
+  $("testConnStatus").textContent = "Buscando modelos…";
+  try {
+    await saveSettingsModal(false);
+    const res = await api("/api/providers/models");
+    const dl = $("availableModelsList");
+    dl.innerHTML = (res.models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+    $("testConnStatus").textContent = `${res.models.length} modelos carregados`;
+    toast(`${res.models.length} modelos disponíveis carregados nos campos acima.`, "success");
+  } catch (err) {
+    $("testConnStatus").textContent = "";
+    toast(err.message, "error");
+  }
+}
+
+async function openMobileModal() {
+  try {
+    const info = await api("/api/network/mobile");
+    $("mobileQrContainer").innerHTML = info.qr_svg || "<p>QR indisponível</p>";
+    $("mobileUrlText").textContent = info.url;
+    $("mobileModal").classList.remove("hidden");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function openReprocessModal() {
+  $("reprocessFocusInput").value = "";
+  const hasAudio = Boolean(state.currentMeeting?.has_audio || state.currentMeeting?.audio_file);
+  $("reprocessAudioRow").classList.toggle("hidden", !hasAudio);
+  $("reprocessRetranscribeChk").checked = false;
+  $("reprocessModal").classList.remove("hidden");
+}
+
+// ─── Agenda (Calendário, Lista, Lembrete Discreto & Abrir Sala) ──────────────
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatDateHeading(iso) {
+  const today = todayISO();
+  const dTom = new Date();
+  dTom.setDate(dTom.getDate() + 1);
+  const tom = `${dTom.getFullYear()}-${String(dTom.getMonth() + 1).padStart(2, "0")}-${String(dTom.getDate()).padStart(2, "0")}`;
+  if (iso === today) return "Hoje";
+  if (iso === tom) return "Amanhã";
+  const [y, m, d] = (iso || "").split("-");
+  return y && m && d ? `${d}/${m}/${y}` : iso;
+}
+
+function switchMainView(view) {
+  state.activeView = view;
+  const isAgenda = view === "agenda";
+  $("navMeetings").classList.toggle("active", !isAgenda);
+  $("navAgenda").classList.toggle("active", isAgenda);
+
+  $("meetingWorkspace").classList.toggle("hidden", isAgenda);
+  $("agendaWorkspace").classList.toggle("hidden", !isAgenda);
+  $("topbarMeetingActions").classList.toggle("hidden", isAgenda);
+  $("topbarAgendaActions").classList.toggle("hidden", !isAgenda);
+  $("meetingTitle").classList.toggle("hidden", isAgenda);
+  $("lensAnchor").classList.toggle("hidden", isAgenda);
+  $("agendaHeaderTitle").classList.toggle("hidden", !isAgenda);
+
+  if (isAgenda) {
+    renderCalendar();
+    renderAgendaList();
+  }
+}
+
+async function refreshAgenda() {
+  state.agenda = await api("/api/agenda");
+  const today = todayISO();
+  const todayCount = state.agenda.filter((i) => !i.done && i.date === today).length;
+  const badge = $("agendaTodayBadge");
+  badge.textContent = todayCount;
+  badge.classList.toggle("hidden", todayCount === 0);
+  updateUpcomingReminder();
+  if (state.activeView === "agenda") {
+    renderCalendar();
+    renderAgendaList();
+  }
+}
+
+function updateUpcomingReminder() {
+  const chip = $("reminderChip");
+  const now = new Date();
+  const today = todayISO();
+
+  let soon = null;
+  let soonDiff = Infinity;
+  for (const item of state.agenda) {
+    if (item.done || item.date !== today || !item.time) continue;
+    const [hh, mm] = item.time.split(":").map(Number);
+    if (Number.isNaN(hh) || Number.isNaN(mm)) continue;
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm);
+    const diffMin = Math.round((target - now) / 60000);
+    if (diffMin >= -10 && diffMin <= 60 && diffMin < soonDiff) {
+      soonDiff = diffMin;
+      soon = item;
+    }
+  }
+
+  if (!soon) {
+    chip.classList.add("hidden");
+    return;
+  }
+
+  const when = soonDiff <= 0 ? "agora" : `em ${soonDiff} min`;
+  chip.textContent = soon.discreet ? `Compromisso ${when}` : `${soon.time} · ${soon.title}`;
+  chip.classList.remove("hidden");
+}
+
+function renderCalendar() {
+  const cur = state.calCursor;
+  const year = cur.getFullYear();
+  const month = cur.getMonth();
+  $("calMonthLabel").textContent = cur.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const today = todayISO();
+  const datesWithEvents = new Set(state.agenda.filter((i) => !i.done).map((i) => i.date));
+
+  let html = "";
+  for (let i = 0; i < firstWeekday; i++) {
+    html += `<div class="cal-day empty-day"></div>`;
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const cls = [
+      "cal-day",
+      iso === today ? "today" : "",
+      state.agendaFilter === "date" && state.selectedDate === iso ? "selected" : "",
+      datesWithEvents.has(iso) ? "has-event" : "",
+    ].filter(Boolean).join(" ");
+    html += `<button class="${cls}" data-cal-date="${iso}">${d}</button>`;
+  }
+
+  const grid = $("calGrid");
+  grid.innerHTML = html;
+  grid.querySelectorAll("[data-cal-date]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedDate = btn.dataset.calDate;
+      state.agendaFilter = "date";
+      document.querySelectorAll(".agenda-filter").forEach((f) => f.classList.remove("active"));
+      renderCalendar();
+      renderAgendaList();
+    });
+  });
+}
+
+function renderAgendaList() {
+  const container = $("agendaListContainer");
+  const today = todayISO();
+
+  let items = [...state.agenda];
+  if (state.agendaFilter === "upcoming") items = items.filter((i) => !i.done && i.date >= today);
+  else if (state.agendaFilter === "today") items = items.filter((i) => i.date === today);
+  else if (state.agendaFilter === "done") items = items.filter((i) => i.done);
+  else if (state.agendaFilter === "date" && state.selectedDate) items = items.filter((i) => i.date === state.selectedDate);
+
+  if (!items.length) {
+    container.innerHTML = `
+      <div class="empty">
+        <div class="empty-title">Agenda livre neste filtro</div>
+        Agende reuniões, prazos de entregas ou importe encaminhamentos direto das suas reuniões.
+        <br />
+        <button class="empty-action" id="btnEmptyAgendaAdd">+ Novo compromisso</button>
+      </div>`;
+    const btn = $("btnEmptyAgendaAdd");
+    if (btn) btn.addEventListener("click", () => openAgendaModal({ date: state.selectedDate || today }));
+    return;
+  }
+
+  const groups = new Map();
+  for (const item of items) {
+    const key = item.date || "Sem data";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+
+  const kindLabel = { reuniao: "Reunião", prazo: "Prazo", lembrete: "Lembrete" };
+  let html = "";
+  for (const [dateKey, list] of groups.entries()) {
+    html += `<div class="agenda-group"><div class="agenda-group-title">${escapeHtml(formatDateHeading(dateKey))}</div>`;
+    for (const it of list) {
+      const metaParts = [it.participants, it.notes].filter(Boolean).join(" · ");
+      html += `
+        <div class="agenda-card ${it.done ? "done" : ""}">
+          <input type="checkbox" class="agenda-check" data-ag-done="${escapeHtml(it.id)}" ${it.done ? "checked" : ""} />
+          <div class="agenda-card-body">
+            <div class="agenda-card-top">
+              ${it.time ? `<span class="agenda-time">${escapeHtml(it.time)}</span>` : ""}
+              <span class="agenda-card-title">${escapeHtml(it.title)}</span>
+              <span class="pill">${escapeHtml(kindLabel[it.kind] || it.kind)}</span>
+              ${it.discreet ? `<span class="pill">Discreto</span>` : ""}
+            </div>
+            ${metaParts ? `<div class="agenda-card-meta">${escapeHtml(metaParts)}</div>` : ""}
+          </div>
+          <div class="agenda-card-actions">
+            ${it.kind === "reuniao" ? `<button class="btn-link" data-ag-start="${escapeHtml(it.id)}">Abrir sala</button>` : ""}
+            <button class="btn-link" data-ag-del="${escapeHtml(it.id)}" title="Excluir">✕</button>
+          </div>
+        </div>`;
+    }
+    html += `</div>`;
+  }
+  container.innerHTML = html;
+
+  container.querySelectorAll("[data-ag-done]").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      await api(`/api/agenda/${chk.dataset.agDone}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: chk.checked }),
+      });
+      await refreshAgenda();
+    });
+  });
+
+  container.querySelectorAll("[data-ag-start]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await api(`/api/agenda/${btn.dataset.agStart}/start-meeting`, { method: "POST" });
+      await refreshAgenda();
+      await refreshMeetingsList();
+      await selectMeeting(res.meeting.id);
+      switchMainView("meetings");
+      toast(`Sala pronta: ${res.meeting.title}`, "success");
+    });
+  });
+
+  container.querySelectorAll("[data-ag-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/agenda/${btn.dataset.agDel}`, { method: "DELETE" });
+      await refreshAgenda();
+    });
+  });
+}
+
+function openAgendaModal(prefill = {}) {
+  state.editingAgendaId = prefill.id || null;
+  state.pendingAgendaMeetingId = prefill.meeting_id || null;
+  $("agendaModalTitle").textContent = state.editingAgendaId ? "Editar compromisso" : "Novo compromisso";
+  $("agTitle").value = prefill.title || "";
+  $("agDate").value = prefill.date || state.selectedDate || todayISO();
+  $("agTime").value = prefill.time || "";
+  $("agKind").value = prefill.kind || "reuniao";
+  $("agLens").value = prefill.lens || state.currentMeeting?.lens || "solucoes_digitais";
+  $("agParticipants").value = prefill.participants || "";
+  $("agNotes").value = prefill.notes || "";
+  $("agDiscreet").checked = Boolean(prefill.discreet);
+  $("agendaModal").classList.remove("hidden");
+  setTimeout(() => $("agTitle").focus(), 30);
+}
+
+async function saveAgendaModal() {
+  const payload = {
+    title: $("agTitle").value.trim(),
+    date: $("agDate").value || todayISO(),
+    time: $("agTime").value,
+    kind: $("agKind").value,
+    lens: $("agLens").value,
+    participants: $("agParticipants").value.trim(),
+    notes: $("agNotes").value.trim(),
+    discreet: $("agDiscreet").checked,
+    meeting_id: state.pendingAgendaMeetingId,
+  };
+  if (!payload.title) {
+    toast("Informe um título.", "error");
+    return;
+  }
+  await api("/api/agenda", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  $("agendaModal").classList.add("hidden");
+  await refreshAgenda();
+  toast("Compromisso salvo na Agenda.", "success");
+}
+
+// ─── Eventos ─────────────────────────────────────────────────────────────────
+
+function bindEvents() {
+  $("btnToggleSidebar").addEventListener("click", () => $("appLayout").classList.toggle("sidebar-collapsed"));
+  $("btnNewMeeting").addEventListener("click", () => createNewMeeting());
+  $("meetingTitle").addEventListener("change", () => patchCurrentMeeting({ title: $("meetingTitle").value }));
+
+  // Menu Lente & Sigilo
+  $("btnLensMenu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("audioMenu").classList.add("hidden");
+    $("lensMenu").classList.toggle("hidden");
+  });
+  $("lensMenu").addEventListener("click", (e) => e.stopPropagation());
+  $("lensMenu").querySelectorAll("[data-lens]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await patchCurrentMeeting({ lens: btn.dataset.lens });
+      $("lensMenu").classList.add("hidden");
+      toast(`Lente: ${LENS_SHORT_NAMES[btn.dataset.lens]}`, "info");
+    });
+  });
+  $("chkLocalOnly").addEventListener("change", async (e) => {
+    await patchCurrentMeeting({ local_only: e.target.checked });
+    toast(e.target.checked ? "Reunião bloqueada para nuvem (100% Local)." : "Bloqueio local desativado.", "info");
+  });
+
+  // Gravar & Menu de Áudio
+  $("btnToggleListen").addEventListener("click", () => {
+    if (state.isListening) stopListening();
+    else startListening();
+  });
+
+  $("btnAudioMenu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("lensMenu").classList.add("hidden");
+    $("audioMenu").classList.toggle("hidden");
+  });
+  $("audioMenu").addEventListener("click", (e) => e.stopPropagation());
+
+  document.addEventListener("click", () => {
+    $("audioMenu").classList.add("hidden");
+    $("lensMenu").classList.add("hidden");
+    stopMicTest();
+  });
+
+  $("audioMenu").querySelectorAll("[data-source]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.audioSource = btn.dataset.source;
+      $("audioMenu").querySelectorAll("[data-source]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      toast(`Fonte: ${btn.textContent}`, "info");
+    });
+  });
+
+  $("btnDetectMics").addEventListener("click", detectMicrophones);
+  $("btnTestMic").addEventListener("click", toggleMicTest);
+  $("micDeviceSelect").addEventListener("change", (e) => { state.selectedMicId = e.target.value; });
+
+  $("audioUploadInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    $("audioMenu").classList.add("hidden");
+    if (file) handleAudioUpload(file);
+    e.target.value = "";
+  });
+
+  $("transcriptFilter").addEventListener("input", (e) => {
+    state.transcriptFilter = e.target.value;
+    renderTranscript(state.currentMeeting?.transcript || []);
+  });
+
+  $("manualForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const txt = $("manualText").value.trim();
+    if (!txt) return;
+    $("manualText").value = "";
+    await appendTranscriptSegment(txt, "Nota", "manual");
+  });
+
+  $("btnAnalyzeNow").addEventListener("click", () => runLiveAnalysis(false));
+  $("btnGenerateMinutes").addEventListener("click", runFinalMinutes);
+
+  $("tabLeftNotes").addEventListener("click", () => switchLeftTab("notes"));
+  $("tabLeftTranscript").addEventListener("click", () => switchLeftTab("transcript"));
+  $("tabLeftMinutes").addEventListener("click", () => switchLeftTab("minutes"));
+  $("tabLeftDeliverables").addEventListener("click", () => switchLeftTab("deliverables"));
+
+  $("docAttachInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleAttachDocument(file);
+    e.target.value = "";
+  });
+
+  document.querySelectorAll("[data-deliv]").forEach((btn) => {
+    btn.addEventListener("click", () => runDeliverable(btn.dataset.deliv));
+  });
+
+  $("tabRightRadar").addEventListener("click", () => switchRightTab("radar"));
+  $("tabRightChat").addEventListener("click", () => switchRightTab("chat"));
+
+  $("chatForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("chatInput").value.trim();
+    if (!q) return;
+    $("chatInput").value = "";
+    await sendChatQuestion(q);
+  });
+
+  // Barra da Ata Final
+  $("btnEditMinutes").addEventListener("click", openMinutesEditor);
+  $("btnCancelEditMinutes").addEventListener("click", closeMinutesEditor);
+  $("btnSaveEditMinutes").addEventListener("click", saveEditedMinutes);
+  $("btnOpenReprocess").addEventListener("click", openReprocessModal);
+  $("btnCloseReprocess").addEventListener("click", () => $("reprocessModal").classList.add("hidden"));
+  $("btnCancelReprocess").addEventListener("click", () => $("reprocessModal").classList.add("hidden"));
+  $("btnConfirmReprocess").addEventListener("click", runReprocess);
+
+  $("btnCopyMinutes").addEventListener("click", async () => {
+    const md = state.currentMeeting?.final_minutes?.markdown;
+    if (!md) return;
+    await navigator.clipboard.writeText(md);
+    toast("Ata copiada.", "success");
+  });
+  $("btnExportMinutes").addEventListener("click", exportMinutes);
+  $("btnPrintPdf").addEventListener("click", () => {
+    switchLeftTab("minutes");
+    closeMinutesEditor();
+    setTimeout(() => window.print(), 100);
+  });
+
+  // Modais Config & Celular
+  $("btnOpenSettings").addEventListener("click", openSettingsModal);
+  $("btnCloseSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+  $("btnCancelSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+  $("btnSaveSettings").addEventListener("click", () => saveSettingsModal(true));
+  $("cfgProvider").addEventListener("change", syncProviderPanels);
+  $("btnTestConnection").addEventListener("click", testConnection);
+  $("btnFetchModels").addEventListener("click", fetchModels);
+
+  $("btnOpenMobile").addEventListener("click", openMobileModal);
+  $("btnCloseMobile").addEventListener("click", () => $("mobileModal").classList.add("hidden"));
+
+  // Navegação & Agenda
+  $("navMeetings").addEventListener("click", () => switchMainView("meetings"));
+  $("navAgenda").addEventListener("click", () => switchMainView("agenda"));
+  $("reminderChip").addEventListener("click", () => switchMainView("agenda"));
+  $("btnNewAgendaItem").addEventListener("click", () => openAgendaModal());
+
+  // Comandos naturais por voz e texto (Chat, Agenda e atalho Alt+A)
+  $("btnVoiceChat").addEventListener("click", () => toggleVoiceCommand("chat"));
+  $("btnVoiceAgenda").addEventListener("click", () => toggleVoiceCommand("agenda"));
+  $("agendaCommandForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const txt = $("agendaCommandInput").value.trim();
+    if (!txt) return;
+    $("agendaCommandInput").value = "";
+    sendAgendaNaturalCommand(txt);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      toggleVoiceCommand(state.activeView === "agenda" ? "agenda" : "chat");
+    }
+  });
+  $("btnCloseAgendaModal").addEventListener("click", () => $("agendaModal").classList.add("hidden"));
+  $("btnCancelAgendaModal").addEventListener("click", () => $("agendaModal").classList.add("hidden"));
+  $("btnSaveAgendaItem").addEventListener("click", saveAgendaModal);
+
+  $("calPrev").addEventListener("click", () => {
+    state.calCursor = new Date(state.calCursor.getFullYear(), state.calCursor.getMonth() - 1, 1);
+    renderCalendar();
+  });
+  $("calNext").addEventListener("click", () => {
+    state.calCursor = new Date(state.calCursor.getFullYear(), state.calCursor.getMonth() + 1, 1);
+    renderCalendar();
+  });
+
+  document.querySelectorAll(".agenda-filter").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.agendaFilter = btn.dataset.af;
+      state.selectedDate = null;
+      document.querySelectorAll(".agenda-filter").forEach((f) => f.classList.remove("active"));
+      btn.classList.add("active");
+      renderCalendar();
+      renderAgendaList();
+    });
+  });
+}
+
+init();

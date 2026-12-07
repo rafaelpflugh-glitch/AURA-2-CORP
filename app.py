@@ -1,0 +1,878 @@
+"""CPA Copilot — Servidor FastAPI principal (HTTP PC + HTTPS móvel QR Code)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import socket
+import tempfile
+import threading
+import time
+import uuid
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from config import ensure_dirs, load_config, mask_secret, save_config
+from providers.gemini_provider import GeminiProvider
+from services.copilot_engine import (
+    MEETING_LENSES,
+    analyze_live_meeting,
+    ask_copilot,
+    generate_deliverable,
+    generate_final_minutes,
+    list_available_models,
+    test_provider_connection,
+)
+from services.doc_parser import extract_document_text
+from services.live_transcribe import GeminiLiveTranscriber
+from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
+from storage import (
+    add_meeting_attachment,
+    create_agenda_item,
+    create_meeting,
+    delete_agenda_item,
+    delete_meeting,
+    delete_meeting_attachment,
+    delete_transcript_segment,
+    export_minutes_markdown,
+    get_agenda_item,
+    get_meeting_audio_path,
+    list_agenda,
+    list_meetings,
+    load_meeting,
+    rename_speaker_in_meeting,
+    save_meeting,
+    save_meeting_audio,
+    update_agenda_item,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
+ensure_dirs()
+
+# Estado em runtime das portas ativas (preenchido na inicialização)
+RUNTIME_NETWORK: dict[str, Any] = {
+    "http_port": 8790,
+    "https_port": None,
+    "lan_ip": get_lan_ip(),
+}
+
+try:
+    app = FastAPI(
+        title="AURA Corporativo (CPA)",
+        version="2.2.0",
+        telemetry={"tracing": False, "metrics": False, "logs": False},
+    )
+except TypeError:
+    app = FastAPI(title="AURA Corporativo (CPA)", version="2.2.0")
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def disable_static_cache(request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
+
+
+# ─── Schemas ─────────────────────────────────────────────────────────────────
+
+class CreateMeetingRequest(BaseModel):
+    title: str = ""
+    mode: str = "presencial"
+    participants: str = ""
+    lens: str | None = None
+    local_only: bool = False
+
+
+class UpdateMeetingRequest(BaseModel):
+    title: str | None = None
+    mode: str | None = None
+    participants: str | None = None
+    lens: str | None = None
+    local_only: bool | None = None
+
+
+class TranscriptSegmentRequest(BaseModel):
+    speaker: str = "Sala"
+    text: str
+    source: str = "manual"
+
+
+class RenameSpeakerRequest(BaseModel):
+    old_name: str
+    new_name: str
+
+
+class AnalyzeRequest(BaseModel):
+    focus: str = ""
+
+
+class ReprocessRequest(BaseModel):
+    focus: str = ""
+    retranscribe_audio: bool = False
+
+
+class MinutesEditRequest(BaseModel):
+    markdown: str
+
+
+class ResolutionStatusRequest(BaseModel):
+    status: str  # aprovada | pendente | revisitar
+
+
+class ChatRequest(BaseModel):
+    question: str
+
+
+class DeliverableRequest(BaseModel):
+    kind: str  # flowchart | raci | followup
+
+
+class AgendaCreateRequest(BaseModel):
+    title: str
+    date: str = ""
+    time: str = ""
+    kind: str = "reuniao"
+    participants: str = ""
+    notes: str = ""
+    lens: str = "solucoes_digitais"
+    meeting_id: str | None = None
+    discreet: bool = False
+
+
+class AgendaUpdateRequest(BaseModel):
+    title: str | None = None
+    date: str | None = None
+    time: str | None = None
+    kind: str | None = None
+    participants: str | None = None
+    notes: str | None = None
+    lens: str | None = None
+    meeting_id: str | None = None
+    discreet: bool | None = None
+    done: bool | None = None
+
+
+class ConfigUpdateRequest(BaseModel):
+    ai_provider: str | None = None
+    gemini_api_key: str | None = None
+    gemini_live_model: str | None = None
+    gemini_deep_model: str | None = None
+    gemini_transcribe_model: str | None = None
+    gemini_live_transcribe_model: str | None = None
+    claude_api_key: str | None = None
+    claude_model: str | None = None
+    openai_compat_base_url: str | None = None
+    openai_compat_api_key: str | None = None
+    openai_compat_model: str | None = None
+    live_transcription_mode: str | None = None
+    default_lens: str | None = None
+    auto_analyze_interval_sec: int | None = None
+    privacy_shield_enabled: bool | None = None
+    custom_confidential_terms: list[str] | None = None
+    mobile_https_enabled: bool | None = None
+    company_context: str | None = None
+    export_folder: str | None = None
+
+
+# ─── Rotas Base & Rede ───────────────────────────────────────────────────────
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    cfg = load_config()
+    return {
+        "status": "ok",
+        "provider": cfg.ai_provider,
+        "has_gemini_key": bool(cfg.gemini_api_key),
+        "has_claude_key": bool(cfg.claude_api_key),
+        "privacy_shield_enabled": cfg.privacy_shield_enabled,
+        "https_active": RUNTIME_NETWORK["https_port"] is not None,
+    }
+
+
+@app.get("/api/lenses")
+async def api_lenses() -> list[dict[str, str]]:
+    return [{"id": k, "label": v["label"]} for k, v in MEETING_LENSES.items()]
+
+
+@app.get("/api/network/mobile")
+async def api_mobile_connect() -> dict[str, Any]:
+    lan_ip = get_lan_ip()
+    RUNTIME_NETWORK["lan_ip"] = lan_ip
+    https_port = RUNTIME_NETWORK.get("https_port")
+    http_port = RUNTIME_NETWORK.get("http_port", 8790)
+
+    if https_port:
+        url = f"https://{lan_ip}:{https_port}"
+        protocol = "https"
+    else:
+        url = f"http://{lan_ip}:{http_port}"
+        protocol = "http"
+
+    qr_svg = ""
+    try:
+        qr_svg = make_qr_svg(url)
+    except Exception:
+        qr_svg = ""
+
+    return {
+        "lan_ip": lan_ip,
+        "url": url,
+        "protocol": protocol,
+        "https_port": https_port,
+        "http_port": http_port,
+        "qr_svg": qr_svg,
+    }
+
+
+# ─── Configurações & Provedores ──────────────────────────────────────────────
+
+@app.get("/api/config")
+async def get_config() -> dict[str, Any]:
+    cfg = load_config()
+    data = cfg.model_dump()
+    data["gemini_api_key_masked"] = mask_secret(cfg.gemini_api_key)
+    data["claude_api_key_masked"] = mask_secret(cfg.claude_api_key)
+    data["has_gemini_key"] = bool(cfg.gemini_api_key)
+    data["has_claude_key"] = bool(cfg.claude_api_key)
+    data["gemini_api_key"] = ""
+    data["claude_api_key"] = ""
+    return data
+
+
+@app.post("/api/config")
+async def update_config(payload: ConfigUpdateRequest) -> dict[str, Any]:
+    cfg = load_config()
+    updates = payload.model_dump(exclude_none=True)
+
+    for key, val in updates.items():
+        if key in {"gemini_api_key", "claude_api_key"}:
+            cleaned = str(val).strip()
+            if cleaned and "••••" not in cleaned:
+                setattr(cfg, key, cleaned)
+        else:
+            setattr(cfg, key, val)
+
+    save_config(cfg)
+    return await get_config()
+
+
+@app.post("/api/providers/test")
+async def api_test_provider() -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await test_provider_connection(cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao conectar: {exc}") from exc
+
+
+@app.get("/api/providers/models")
+async def api_list_models() -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        models = await list_available_models(cfg)
+        return {"provider": cfg.ai_provider, "models": models}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Não foi possível listar modelos: {exc}") from exc
+
+
+# ─── Reuniões (CRUD + Tratamento Pós-Reunião) ────────────────────────────────
+
+@app.get("/api/meetings")
+async def api_list_meetings() -> list[dict[str, Any]]:
+    return list_meetings()
+
+
+@app.post("/api/meetings")
+async def api_create_meeting(req: CreateMeetingRequest) -> dict[str, Any]:
+    cfg = load_config()
+    return create_meeting(
+        title=req.title,
+        mode=req.mode,
+        participants=req.participants,
+        lens=req.lens or cfg.default_lens,
+        local_only=req.local_only,
+    )
+
+
+@app.get("/api/meetings/{meeting_id}")
+async def api_get_meeting(meeting_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    meeting["has_audio"] = get_meeting_audio_path(meeting) is not None
+    return meeting
+
+
+@app.patch("/api/meetings/{meeting_id}")
+async def api_update_meeting(meeting_id: str, req: UpdateMeetingRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if req.title is not None:
+        meeting["title"] = req.title.strip() or meeting["title"]
+    if req.mode is not None:
+        meeting["mode"] = req.mode
+    if req.participants is not None:
+        meeting["participants"] = req.participants.strip()
+    if req.lens is not None and req.lens in MEETING_LENSES:
+        meeting["lens"] = req.lens
+    if req.local_only is not None:
+        meeting["local_only"] = bool(req.local_only)
+    return save_meeting(meeting)
+
+
+@app.delete("/api/meetings/{meeting_id}")
+async def api_delete_meeting(meeting_id: str) -> dict[str, Any]:
+    if not delete_meeting(meeting_id):
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    return {"deleted": True, "id": meeting_id}
+
+
+# ─── Transcrição, Áudio Integral & Falantes ──────────────────────────────────
+
+def _append_segment(
+    meeting: dict[str, Any],
+    text: str,
+    speaker: str = "Sala",
+    source: str = "live",
+) -> dict[str, Any]:
+    seg = {
+        "id": uuid.uuid4().hex[:8],
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "speaker": speaker.strip() or "Sala",
+        "text": text.strip(),
+        "source": source,
+    }
+    meeting.setdefault("transcript", []).append(seg)
+    save_meeting(meeting)
+    return seg
+
+
+def _parse_transcript_lines(raw_text: str) -> list[tuple[str, str]]:
+    parsed: list[tuple[str, str]] = []
+    for line in (ln.strip() for ln in raw_text.splitlines() if ln.strip()):
+        match = re.match(r"^\[?([A-Za-zÀ-ÿ0-9 _.-]{2,30})\]?\s*:\s*(.+)$", line)
+        if match:
+            parsed.append((match.group(1), match.group(2)))
+        else:
+            parsed.append(("Áudio", line))
+    return parsed
+
+
+@app.post("/api/meetings/{meeting_id}/transcript")
+async def api_add_transcript(meeting_id: str, req: TranscriptSegmentRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Texto vazio.")
+    seg = _append_segment(meeting, text=req.text, speaker=req.speaker, source=req.source)
+    return {"segment": seg, "total_segments": len(meeting["transcript"])}
+
+
+@app.delete("/api/meetings/{meeting_id}/transcript/{seg_id}")
+async def api_delete_segment(meeting_id: str, seg_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if not delete_transcript_segment(meeting, seg_id):
+        raise HTTPException(status_code=404, detail="Fala não encontrada.")
+    return {"deleted": True, "id": seg_id}
+
+
+@app.post("/api/meetings/{meeting_id}/rename-speaker")
+async def api_rename_speaker(meeting_id: str, req: RenameSpeakerRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    changed = rename_speaker_in_meeting(meeting, req.old_name, req.new_name)
+    return {"changed": changed, "meeting": load_meeting(meeting_id)}
+
+
+@app.post("/api/meetings/{meeting_id}/save-audio")
+async def api_save_audio(meeting_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo de áudio vazio.")
+    suffix = Path(file.filename or "recording.webm").suffix or ".webm"
+    path = save_meeting_audio(meeting, content, ext=suffix)
+    return {"saved": True, "size_bytes": len(content), "file": path.name}
+
+
+@app.post("/api/meetings/{meeting_id}/upload-audio")
+async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if meeting.get("local_only"):
+        raise HTTPException(status_code=400, detail="Reunião marcada como '100% Local': envio de áudio à nuvem bloqueado.")
+
+    cfg = load_config()
+    if not cfg.gemini_api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure uma Gemini API Key em Configurações para transcrever arquivos de áudio.",
+        )
+
+    suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
+    content = await file.read()
+    saved_path = save_meeting_audio(meeting, content, ext=suffix)
+
+    try:
+        gemini = GeminiProvider(
+            api_key=cfg.gemini_api_key,
+            live_model=cfg.gemini_live_model,
+            deep_model=cfg.gemini_deep_model,
+            transcribe_model=cfg.gemini_transcribe_model,
+        )
+        raw_text = await gemini.transcribe_audio_file(
+            str(saved_path), mime_type=file.content_type or "audio/mpeg"
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao transcrever áudio: {exc}") from exc
+
+    added = [
+        _append_segment(meeting, text=text, speaker=speaker, source="upload")
+        for speaker, text in _parse_transcript_lines(raw_text)
+    ]
+    return {"added_count": len(added), "segments": added}
+
+
+@app.websocket("/ws/live-transcribe/{meeting_id}")
+async def ws_live_transcribe(websocket: WebSocket, meeting_id: str) -> None:
+    await websocket.accept()
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        await websocket.send_json({"type": "error", "message": "Reunião não encontrada."})
+        await websocket.close()
+        return
+
+    if meeting.get("local_only"):
+        await websocket.send_json(
+            {"type": "error", "message": "Reunião marcada como '100% Local'. Use transcrição do navegador ou desative o bloqueio."}
+        )
+        await websocket.close()
+        return
+
+    cfg = load_config()
+    if not cfg.gemini_api_key:
+        await websocket.send_json(
+            {"type": "error", "message": "Gemini API Key não configurada. Abra Configurações ou use o modo Navegador (gratuito)."}
+        )
+        await websocket.close()
+        return
+
+    async def handle_event(event: dict[str, Any]) -> None:
+        if event.get("type") == "final" and event.get("text"):
+            fresh_meeting = load_meeting(meeting_id)
+            if fresh_meeting:
+                seg = _append_segment(fresh_meeting, text=event["text"], speaker="Sala", source="gemini_live")
+                event["segment"] = seg
+        try:
+            await websocket.send_json(event)
+        except Exception:
+            pass
+
+    transcriber = GeminiLiveTranscriber(
+        api_key=cfg.gemini_api_key,
+        model=cfg.gemini_live_transcribe_model,
+        on_event=handle_event,
+    )
+
+    try:
+        await transcriber.start()
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
+            if message.get("bytes"):
+                await transcriber.send_pcm(message["bytes"])
+            elif message.get("text") == "STOP":
+                break
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "message": str(exc)})
+        except Exception:
+            pass
+    finally:
+        await transcriber.stop()
+
+
+# ─── Inteligência (Análise, Ata, Reprocessar, Edição Inline, Resoluções, Chat)
+
+@app.post("/api/meetings/{meeting_id}/analyze")
+async def api_analyze_meeting(meeting_id: str, req: AnalyzeRequest | None = None) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    focus = req.focus if req else ""
+    try:
+        analysis = await analyze_live_meeting(meeting, cfg, focus=focus)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro na análise: {exc}") from exc
+
+    meeting["live_analysis"] = analysis
+    save_meeting(meeting)
+    return analysis
+
+
+@app.post("/api/meetings/{meeting_id}/minutes")
+async def api_generate_minutes(meeting_id: str, req: AnalyzeRequest | None = None) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    focus = req.focus if req else ""
+    try:
+        minutes = await generate_final_minutes(meeting, cfg, focus=focus)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao gerar ata: {exc}") from exc
+
+    meeting["final_minutes"] = minutes
+    save_meeting(meeting)
+    return minutes
+
+
+@app.patch("/api/meetings/{meeting_id}/minutes")
+async def api_edit_minutes(meeting_id: str, req: MinutesEditRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    minutes = meeting.get("final_minutes") or {}
+    minutes["markdown"] = req.markdown
+    minutes["edited_at"] = datetime.now().isoformat(timespec="seconds")
+    meeting["final_minutes"] = minutes
+    save_meeting(meeting)
+    return minutes
+
+
+@app.patch("/api/meetings/{meeting_id}/resolutions/{res_id}")
+async def api_update_resolution_status(
+    meeting_id: str, res_id: str, req: ResolutionStatusRequest
+) -> dict[str, Any]:
+    if req.status not in {"aprovada", "pendente", "revisitar"}:
+        raise HTTPException(status_code=400, detail="Status inválido.")
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+
+    updated = False
+    for block_key in ("live_analysis", "final_minutes"):
+        block = meeting.get(block_key)
+        if not isinstance(block, dict):
+            continue
+        for res in block.get("resolutions") or []:
+            if res.get("id") == res_id:
+                res["status"] = req.status
+                updated = True
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Resolução não encontrada.")
+    save_meeting(meeting)
+    return {"updated": True, "id": res_id, "status": req.status}
+
+
+@app.post("/api/meetings/{meeting_id}/reprocess")
+async def api_reprocess_meeting(meeting_id: str, req: ReprocessRequest) -> dict[str, Any]:
+    """Reprocessa a reunião em alta precisão (opcionalmente retranscrevendo o áudio salvo)."""
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+
+    if req.retranscribe_audio:
+        audio_path = get_meeting_audio_path(meeting)
+        if not audio_path:
+            raise HTTPException(status_code=400, detail="Nenhum áudio gravado salvo para esta reunião.")
+        if not cfg.gemini_api_key:
+            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para retranscrever o áudio.")
+        gemini = GeminiProvider(
+            api_key=cfg.gemini_api_key,
+            live_model=cfg.gemini_live_model,
+            deep_model=cfg.gemini_deep_model,
+            transcribe_model=cfg.gemini_transcribe_model,
+        )
+        raw_text = await gemini.transcribe_audio_file(str(audio_path), mime_type="audio/webm")
+        meeting["transcript"] = []
+        for speaker, text in _parse_transcript_lines(raw_text):
+            _append_segment(meeting, text=text, speaker=speaker, source="reprocess")
+        meeting = load_meeting(meeting_id) or meeting
+
+    try:
+        analysis = await analyze_live_meeting(meeting, cfg, focus=req.focus)
+        meeting["live_analysis"] = analysis
+        minutes = await generate_final_minutes(meeting, cfg, focus=req.focus)
+        meeting["final_minutes"] = minutes
+        save_meeting(meeting)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao reprocessar: {exc}") from exc
+
+    return {"meeting": meeting}
+
+
+@app.post("/api/meetings/{meeting_id}/export")
+async def api_export_minutes(meeting_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    try:
+        filepath = export_minutes_markdown(meeting, export_folder=cfg.export_folder)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao exportar: {exc}") from exc
+    return {"exported": True, "path": str(filepath)}
+
+
+@app.post("/api/meetings/{meeting_id}/chat")
+async def api_chat(meeting_id: str, req: ChatRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Digite ou fale uma mensagem.")
+
+    cfg = load_config()
+    try:
+        res = await ask_copilot(meeting, question, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro no copiloto: {exc}") from exc
+
+    answer = res["answer"]
+    executed = res.get("executed_actions") or []
+    now_str = datetime.now().strftime("%H:%M")
+    meeting.setdefault("chat_history", []).append({"role": "user", "text": question, "time": now_str})
+    meeting["chat_history"].append(
+        {"role": "assistant", "text": answer, "time": now_str, "actions": executed}
+    )
+    save_meeting(meeting)
+    return {
+        "answer": answer,
+        "executed_actions": executed,
+        "chat_history": meeting["chat_history"],
+    }
+
+
+@app.post("/api/assistant/command")
+async def api_assistant_command(req: ChatRequest) -> dict[str, Any]:
+    """Comando rápido em linguagem natural (texto ou voz) para criar agendamentos, lembretes e tarefas."""
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Digite ou fale um comando.")
+    cfg = load_config()
+    try:
+        return await ask_copilot(None, question, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao processar comando: {exc}") from exc
+
+
+# ─── Documentos Anexados & Entregáveis (Fluxograma, RACI, Follow-up) ─────────
+
+@app.post("/api/meetings/{meeting_id}/attachments")
+async def api_add_attachment(meeting_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo vazio.")
+    try:
+        extracted = extract_document_text(file.filename or "documento.txt", content)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Não foi possível ler o arquivo: {exc}") from exc
+    if not extracted.strip():
+        raise HTTPException(status_code=400, detail="Nenhum texto legível encontrado no documento.")
+    att = add_meeting_attachment(meeting, file.filename or "documento.txt", extracted)
+    return {"attachment": {k: v for k, v in att.items() if k != "text"}}
+
+
+@app.delete("/api/meetings/{meeting_id}/attachments/{att_id}")
+async def api_delete_attachment(meeting_id: str, att_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if not delete_meeting_attachment(meeting, att_id):
+        raise HTTPException(status_code=404, detail="Anexo não encontrado.")
+    return {"deleted": True, "id": att_id}
+
+
+@app.post("/api/meetings/{meeting_id}/deliverable")
+async def api_generate_deliverable(meeting_id: str, req: DeliverableRequest) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    try:
+        result = await generate_deliverable(meeting, req.kind, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao gerar entregável: {exc}") from exc
+
+    meeting.setdefault("deliverables", {})[req.kind] = result
+    save_meeting(meeting)
+    return result
+
+
+# ─── Agenda (Compromissos, Reuniões Agendadas & Prazos) ──────────────────────
+
+@app.get("/api/agenda")
+async def api_list_agenda() -> list[dict[str, Any]]:
+    return list_agenda()
+
+
+@app.post("/api/agenda")
+async def api_create_agenda(req: AgendaCreateRequest) -> dict[str, Any]:
+    if not req.title.strip():
+        raise HTTPException(status_code=400, detail="Informe o título do compromisso.")
+    return create_agenda_item(
+        title=req.title,
+        date=req.date,
+        time=req.time,
+        kind=req.kind,
+        participants=req.participants,
+        notes=req.notes,
+        lens=req.lens,
+        meeting_id=req.meeting_id,
+        discreet=req.discreet,
+    )
+
+
+@app.patch("/api/agenda/{item_id}")
+async def api_update_agenda(item_id: str, req: AgendaUpdateRequest) -> dict[str, Any]:
+    updated = update_agenda_item(item_id, req.model_dump(exclude_none=True))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Compromisso não encontrado.")
+    return updated
+
+
+@app.delete("/api/agenda/{item_id}")
+async def api_delete_agenda(item_id: str) -> dict[str, Any]:
+    if not delete_agenda_item(item_id):
+        raise HTTPException(status_code=404, detail="Compromisso não encontrado.")
+    return {"deleted": True, "id": item_id}
+
+
+@app.post("/api/agenda/{item_id}/start-meeting")
+async def api_start_meeting_from_agenda(item_id: str) -> dict[str, Any]:
+    item = get_agenda_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Compromisso não encontrado.")
+
+    if item.get("meeting_id"):
+        existing = load_meeting(item["meeting_id"])
+        if existing:
+            return {"meeting": existing, "agenda_item": item}
+
+    meeting = create_meeting(
+        title=item["title"],
+        mode="presencial",
+        participants=item.get("participants", ""),
+        lens=item.get("lens", "solucoes_digitais"),
+    )
+    updated_item = update_agenda_item(item_id, {"meeting_id": meeting["id"]})
+    return {"meeting": meeting, "agenda_item": updated_item}
+
+
+# ─── Inicialização Dual (HTTP PC + HTTPS Celular LAN) ────────────────────────
+
+def _find_free_port(start_port: int = 8790, max_tries: int = 20, host: str = "127.0.0.1") -> int:
+    for candidate in range(start_port, start_port + max_tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, candidate))
+                return candidate
+            except OSError:
+                continue
+    return start_port
+
+
+async def _serve_all() -> None:
+    import uvicorn
+
+    cfg = load_config()
+    requested = int(os.getenv("PORT", "8790"))
+    http_port = _find_free_port(requested, host="127.0.0.1")
+    RUNTIME_NETWORK["http_port"] = http_port
+    RUNTIME_NETWORK["lan_ip"] = get_lan_ip()
+
+    servers: list[uvicorn.Server] = []
+    http_cfg = uvicorn.Config(app, host="127.0.0.1", port=http_port, log_level="warning")
+    servers.append(uvicorn.Server(http_cfg))
+
+    https_url = None
+    if cfg.mobile_https_enabled and os.getenv("DISABLE_HTTPS", "0") != "1":
+        certs = ensure_local_https_cert()
+        if certs:
+            cert_file, key_file = certs
+            https_port = _find_free_port(http_port + 1, host="0.0.0.0")
+            RUNTIME_NETWORK["https_port"] = https_port
+            https_cfg = uvicorn.Config(
+                app,
+                host="0.0.0.0",
+                port=https_port,
+                ssl_certfile=str(cert_file),
+                ssl_keyfile=str(key_file),
+                log_level="warning",
+            )
+            servers.append(uvicorn.Server(https_cfg))
+            https_url = f"https://{RUNTIME_NETWORK['lan_ip']}:{https_port}"
+
+    pc_url = f"http://127.0.0.1:{http_port}"
+    print("\n===================================================")
+    print(f"  AURA Corporativo (PC):      {pc_url}")
+    if https_url:
+        print(f"  AURA Corporativo (Celular): {https_url}")
+    print("  (Mantenha esta janela aberta enquanto usar o app)")
+    print("===================================================\n", flush=True)
+
+    if os.getenv("NO_BROWSER", "0") != "1":
+        def _open_browser() -> None:
+            time.sleep(1.4)
+            webbrowser.open(pc_url)
+
+        threading.Thread(target=_open_browser, daemon=True).start()
+
+    await asyncio.gather(*(srv.serve() for srv in servers))
+
+
+if __name__ == "__main__":
+    asyncio.run(_serve_all())
