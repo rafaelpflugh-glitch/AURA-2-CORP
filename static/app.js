@@ -1389,6 +1389,7 @@ async function stopAndSaveFullAudio(meetingId) {
 
 async function startListening() {
   if (!state.currentMeeting) return;
+  pauseWakeWordTemporarily();
   stopMicTest();
   const engine = state.config?.live_transcription_mode || "gemini_live";
   const source = state.audioSource;
@@ -1542,6 +1543,7 @@ async function stopListening() {
   state.isListening = false;
   updateListenButton(false);
   stopAutoAnalyzeLoop();
+  resumeWakeWordIfArmed();
   $("interimBox").classList.add("hidden");
 
   if (state.speechRec) {
@@ -2193,16 +2195,218 @@ async function stopVoiceLiveSession(closeModal = false) {
   setVoiceOrbState("idle", "Conversa encerrada — toque em Iniciar para retomar");
   if (closeModal) {
     $("voiceLiveModal")?.classList.add("hidden");
+    resumeWakeWordIfArmed();
   }
 }
 
 function openVoiceLiveModal() {
+  pauseWakeWordTemporarily();
   $("voiceLiveModal")?.classList.remove("hidden");
   updateVoiceButtons();
   if (!voiceLive.connected) {
     startVoiceLiveSession();
   }
 }
+
+// ─── Modo Sentinela "Ei, AURA" (Wake Word local estilo Alexa · custo zero) ───
+
+const wakeWord = {
+  armed: false,
+  paused: false,
+  rec: null,
+  restartTimer: null,
+  wakeLock: null,
+  lastTriggerAt: 0,
+};
+
+const WAKE_REGEX = /\b(aura|áura|áurea)\b|\b(ei|oi|ok|olá|ola|fala|chama)\s+(laura|aurora|aura|áura)\b/i;
+
+function playWakeChime() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    const now = ctx.currentTime;
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.16, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+    playTone(587.33, now, 0.12); // D5
+    playTone(880.0, now + 0.1, 0.18); // A5
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch (_) {}
+}
+
+async function acquireScreenWakeLock() {
+  if (!("wakeLock" in navigator) || wakeWord.wakeLock) return;
+  try {
+    wakeWord.wakeLock = await navigator.wakeLock.request("screen");
+    wakeWord.wakeLock.addEventListener("release", () => {
+      wakeWord.wakeLock = null;
+    });
+  } catch (_) {}
+}
+
+function releaseScreenWakeLock() {
+  if (wakeWord.wakeLock) {
+    wakeWord.wakeLock.release().catch(() => {});
+    wakeWord.wakeLock = null;
+  }
+}
+
+function updateWakeWordUI() {
+  const btn = $("btnToggleWakeWord");
+  const lbl = $("wakeLabel");
+  if (!btn || !lbl) return;
+  btn.classList.toggle("armed", wakeWord.armed);
+  if (!wakeWord.armed) {
+    lbl.textContent = 'Chamar "AURA"';
+  } else if (wakeWord.paused) {
+    lbl.textContent = '"AURA" em pausa';
+  } else {
+    lbl.textContent = 'Ouvindo "AURA"…';
+  }
+}
+
+function stopWakeRecognizer() {
+  clearTimeout(wakeWord.restartTimer);
+  if (wakeWord.rec) {
+    const r = wakeWord.rec;
+    wakeWord.rec = null;
+    try { r.onend = null; r.onerror = null; r.stop(); } catch (_) {}
+  }
+}
+
+function pauseWakeWordTemporarily() {
+  if (!wakeWord.armed) return;
+  wakeWord.paused = true;
+  stopWakeRecognizer();
+  updateWakeWordUI();
+}
+
+function resumeWakeWordIfArmed() {
+  if (!wakeWord.armed) return;
+  if (voiceLive.connected || state.isListening || voiceCmdActive) return;
+  wakeWord.paused = false;
+  updateWakeWordUI();
+  clearTimeout(wakeWord.restartTimer);
+  wakeWord.restartTimer = setTimeout(startWakeRecognizer, 550);
+}
+
+function handleWakeTriggered(fullHeard) {
+  const now = Date.now();
+  if (now - wakeWord.lastTriggerAt < 2500) return;
+  wakeWord.lastTriggerAt = now;
+
+  pauseWakeWordTemporarily();
+  playWakeChime();
+
+  const lower = (fullHeard || "").toLowerCase();
+  if (/\b(inicia|iniciar|começa|começar|gravar|grava)\b.*\b(reuni[aã]o|sala)\b/.test(lower)) {
+    toast('AURA acordou: abrindo nova reunião…', "success");
+    createNewMeeting();
+    return;
+  }
+
+  toast('AURA ativada por voz!', "success");
+  openVoiceLiveModal();
+}
+
+function startWakeRecognizer() {
+  if (!wakeWord.armed || wakeWord.paused) return;
+  if (voiceLive.connected || state.isListening || voiceCmdActive) return;
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    wakeWord.armed = false;
+    updateWakeWordUI();
+    toast("Seu navegador não suporta escuta local 'Ei, AURA'. Use Chrome no Android/PC.", "error");
+    return;
+  }
+
+  stopWakeRecognizer();
+  const rec = new SR();
+  rec.lang = "pt-BR";
+  rec.continuous = true;
+  rec.interimResults = true;
+  wakeWord.rec = rec;
+
+  rec.onresult = (event) => {
+    if (!wakeWord.armed || wakeWord.paused) return;
+    let combined = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      combined += " " + event.results[i][0].transcript;
+    }
+    if (WAKE_REGEX.test(combined)) {
+      handleWakeTriggered(combined);
+    }
+  };
+
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      wakeWord.armed = false;
+      wakeWord.paused = false;
+      releaseScreenWakeLock();
+      updateWakeWordUI();
+      toast("Permita o microfone no navegador para usar 'Chamar AURA'.", "error");
+    }
+  };
+
+  rec.onend = () => {
+    if (wakeWord.rec === rec) wakeWord.rec = null;
+    if (wakeWord.armed && !wakeWord.paused && !voiceLive.connected && !state.isListening && !voiceCmdActive) {
+      clearTimeout(wakeWord.restartTimer);
+      wakeWord.restartTimer = setTimeout(startWakeRecognizer, 350);
+    }
+  };
+
+  try {
+    rec.start();
+  } catch (_) {
+    clearTimeout(wakeWord.restartTimer);
+    wakeWord.restartTimer = setTimeout(startWakeRecognizer, 800);
+  }
+}
+
+async function toggleWakeWordMode() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toast("Escuta 'Ei, AURA' requer Chrome/Edge. No iPhone, use o botão 'Falar ao vivo'.", "info");
+    return;
+  }
+  if (wakeWord.armed) {
+    wakeWord.armed = false;
+    wakeWord.paused = false;
+    stopWakeRecognizer();
+    releaseScreenWakeLock();
+    updateWakeWordUI();
+    toast('Modo "Chamar AURA" desativado.', "info");
+    return;
+  }
+
+  wakeWord.armed = true;
+  wakeWord.paused = false;
+  await acquireScreenWakeLock();
+  playWakeChime();
+  updateWakeWordUI();
+  startWakeRecognizer();
+  toast('Modo "Chamar AURA" ativo! Pode dizer "AURA" ou "Ei, AURA" a qualquer momento.', "success");
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && wakeWord.armed) {
+    acquireScreenWakeLock();
+    resumeWakeWordIfArmed();
+  }
+});
 
 async function exportMinutes() {
   if (!state.currentMeeting) return;
@@ -3508,6 +3712,7 @@ function bindEvents() {
   $("btnAuraHeaderVoice")?.addEventListener("click", openVoiceLiveModal);
   $("btnAuraHeroOrb")?.addEventListener("click", openVoiceLiveModal);
   $("qaVoiceLive")?.addEventListener("click", openVoiceLiveModal);
+  $("btnToggleWakeWord")?.addEventListener("click", toggleWakeWordMode);
   $("btnAuraHomeVoice")?.addEventListener("click", openVoiceLiveModal);
   $("qaNewMeeting")?.addEventListener("click", () => createNewMeeting());
   $("qaPlanDay")?.addEventListener("click", () =>

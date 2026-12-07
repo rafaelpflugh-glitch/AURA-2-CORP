@@ -1850,6 +1850,28 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   background: rgba(31, 123, 196, 0.3);
 }
 
+.aura-chip-wake.armed {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+  font-weight: 600;
+}
+
+.wake-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.aura-chip-wake.armed .wake-dot {
+  background: #34d399;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+  animation: auraSoftPulse 1.6s ease-in-out infinite;
+}
+
 /* Feed de Conversa Viva */
 .aura-home-feed {
   flex: 1;
