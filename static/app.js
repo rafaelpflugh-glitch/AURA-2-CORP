@@ -1577,7 +1577,21 @@ async function stopListening() {
 function updateListenButton(active) {
   $("btnToggleListen").classList.toggle("recording", active);
   $("listenLabel").textContent = active ? "Parar" : "Gravar";
+  // Reuniões longas (1h+): impede a tela/notebook de entrar em repouso enquanto grava
+  if (active) {
+    acquireScreenWakeLock();
+  } else if (!wakeWord.armed) {
+    releaseScreenWakeLock();
+  }
 }
+
+// Evita perder o áudio da reunião se a aba for fechada por engano durante a gravação
+window.addEventListener("beforeunload", (e) => {
+  if (state.isListening) {
+    e.preventDefault();
+    e.returnValue = "A gravação da reunião ainda está em andamento.";
+  }
+});
 
 function startAutoAnalyzeLoop() {
   stopAutoAnalyzeLoop();
