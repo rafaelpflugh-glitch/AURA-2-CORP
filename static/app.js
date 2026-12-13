@@ -1034,7 +1034,7 @@ function renderAnalysis(analysis) {
     orgHtml += `<div class="doc-section"><div class="doc-label">Resoluções (clique no status para alternar)</div>`;
     for (const r of analysis.resolutions) {
       const cls = r.status === "aprovada" ? "pill-high" : r.status === "revisitar" ? "pill-warn" : "";
-      const cardAccent = r.status === "aprovada" ? "accent-ok" : r.status === "revisitar" ? "accent-warn" : "";
+      const cardAccent = r.status === "aprovada" ? "accent-ok" : r.status === "revisitar" ? "accent-warn" : "accent-brand";
       orgHtml += `
         <div class="clean-item ${cardAccent}">
           <div class="clean-item-head">
@@ -1084,8 +1084,10 @@ function renderAnalysis(analysis) {
     orgHtml += `<div class="doc-section"><div class="doc-label">Encaminhamentos</div>`;
     for (let i = 0; i < analysis.action_items.length; i++) {
       const act = analysis.action_items[i];
+      const prio = (act.priority || "média").toLowerCase();
+      const prioAccent = prio === "alta" ? "accent-danger" : prio === "baixa" ? "accent-brand" : "accent-warn";
       orgHtml += `
-        <div class="clean-item">
+        <div class="clean-item ${prioAccent}">
           <div class="clean-item-head">
             <span class="clean-item-title">${escapeHtml(act.task)}</span>
             <div style="display:flex;align-items:center;gap:6px;">

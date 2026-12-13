@@ -4456,3 +4456,60 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-
     align-items: flex-start;
   }
 }
+
+
+/* ─── Restauração das Bordas Laterais Coloridas por Status & Urgência (v26) ─── */
+.aura-pulse-card {
+  border-left: 4px solid var(--brand) !important;
+}
+.aura-pulse-card.tone-amber {
+  border-left-color: var(--warn) !important;
+}
+.aura-pulse-card.tone-green {
+  border-left-color: var(--ok) !important;
+}
+.aura-pulse-card.tone-danger {
+  border-left-color: var(--rec) !important;
+}
+
+.clean-item.accent-ok {
+  border-left: 4px solid var(--ok) !important;
+}
+.clean-item.accent-warn {
+  border-left: 4px solid var(--warn) !important;
+}
+.clean-item.accent-brand {
+  border-left: 4px solid var(--brand) !important;
+}
+.clean-item.accent-danger {
+  border-left: 4px solid var(--rec) !important;
+}
+
+.agenda-card.kind-reuniao {
+  border-left: 4px solid var(--brand) !important;
+}
+.agenda-card.kind-prazo {
+  border-left: 4px solid var(--warn) !important;
+}
+.agenda-card.kind-lembrete {
+  border-left: 4px solid var(--ok) !important;
+}
+
+.radar-item {
+  border-left: 4px solid var(--brand) !important;
+}
+.radar-item.urg-overdue {
+  border-left-color: var(--rec) !important;
+}
+.radar-item.urg-today {
+  border-left-color: var(--warn) !important;
+}
+.radar-item.urg-done {
+  border-left-color: var(--ok) !important;
+}
+
+.aura-action-tile.tone-blue { border-left: 3px solid var(--brand); }
+.aura-action-tile.tone-violet { border-left: 3px solid var(--violet); }
+.aura-action-tile.tone-amber { border-left: 3px solid var(--warn); }
+.aura-action-tile.tone-teal { border-left: 3px solid var(--teal); }
+.aura-action-tile.tone-green { border-left: 3px solid var(--ok); }
