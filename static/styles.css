@@ -1,86 +1,50 @@
-/* ─── Tema Claro Executivo (Padrão: leve, visual, limpo e agradável) ─── */
-:root,
-[data-theme="light"] {
-  --bg: #f3f6fb;
-  --bg-glow: rgba(27, 110, 194, 0.08);
-  --surface: #ffffff;
-  --surface-2: #eef3f9;
-  --surface-hover: #e3ecf6;
-  --border: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --border-subtle: rgba(15, 23, 42, 0.06);
-  --text: #0f172a;
-  --text-2: #475569;
-  --text-3: #64748b;
-  --brand: #1b6ec2;
-  --brand-hover: #155aa0;
-  --brand-soft: rgba(27, 110, 194, 0.10);
-  --brand-border: rgba(27, 110, 194, 0.28);
-  --brand-text: #155aa0;
-  --brand-glow: rgba(27, 110, 194, 0.18);
-  --rec: #dc2626;
-  --rec-soft: rgba(220, 38, 38, 0.10);
-  --ok: #059669;
-  --ok-soft: rgba(5, 150, 105, 0.11);
-  --ok-text: #047857;
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.11);
-  --warn-text: #b45309;
-  --violet: #6d28d9;
-  --violet-soft: rgba(109, 40, 217, 0.10);
-  --teal: #0d9488;
-  --teal-soft: rgba(13, 148, 136, 0.10);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
-  --backdrop: rgba(15, 23, 42, 0.42);
-  --tip-bg: #1e293b;
-  --tip-text: #f8fafc;
-  --scroll-thumb: rgba(15, 23, 42, 0.14);
-  --scroll-thumb-hover: rgba(15, 23, 42, 0.24);
-  --radius: 12px;
-  --font: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-}
-
-/* ─── Tema Escuro Suave (Ardósia confortável, sem preto pesado) ─── */
-[data-theme="dark"] {
-  --bg: #141a24;
-  --bg-glow: rgba(59, 130, 246, 0.12);
-  --surface: #1b2331;
-  --surface-2: #222c3d;
-  --surface-hover: #2a364b;
-  --border: rgba(226, 232, 240, 0.09);
-  --border-strong: rgba(226, 232, 240, 0.18);
-  --border-subtle: rgba(226, 232, 240, 0.06);
-  --text: #f1f5f9;
-  --text-2: #b8c4d6;
-  --text-3: #8896ab;
-  --brand: #3b82f6;
+/* ─── AURA 2 CORP — Tema Obsidian & Glass (Contrastes de preto leves, luminosos e elegantes) ─── */
+:root {
+  --bg: #080a0f;
+  --bg-glow: rgba(56, 189, 248, 0.11);
+  --bg-glow-2: rgba(99, 102, 241, 0.10);
+  --sidebar-bg: #0b0e15;
+  --surface: #121722;
+  --surface-2: #181f2e;
+  --surface-recess: #0c1018;
+  --surface-hover: #1e273a;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --text: #f8fafc;
+  --text-2: #c5d0e0;
+  --text-3: #8695ad;
+  --brand: #38bdf8;
+  --brand-solid: #3b82f6;
+  --brand-grad: linear-gradient(135deg, #4f6ef7 0%, #06b6d4 100%);
+  --brand-grad-hover: linear-gradient(135deg, #5d7bff 0%, #22d3ee 100%);
   --brand-hover: #2563eb;
-  --brand-soft: rgba(59, 130, 246, 0.16);
-  --brand-border: rgba(96, 165, 250, 0.36);
-  --brand-text: #93c5fd;
-  --brand-glow: rgba(59, 130, 246, 0.26);
-  --rec: #ef4444;
-  --rec-soft: rgba(239, 68, 68, 0.16);
+  --brand-soft: rgba(56, 189, 248, 0.12);
+  --brand-border: rgba(56, 189, 248, 0.34);
+  --brand-text: #7dd3fc;
+  --brand-glow: rgba(56, 189, 248, 0.28);
+  --rec: #f43f5e;
+  --rec-soft: rgba(244, 63, 94, 0.14);
   --ok: #10b981;
-  --ok-soft: rgba(16, 185, 129, 0.15);
+  --ok-soft: rgba(16, 185, 129, 0.14);
   --ok-text: #6ee7b7;
   --warn: #f59e0b;
-  --warn-soft: rgba(245, 158, 11, 0.15);
+  --warn-soft: rgba(245, 158, 11, 0.14);
   --warn-text: #fcd34d;
   --violet: #a78bfa;
-  --violet-soft: rgba(167, 139, 250, 0.15);
+  --violet-soft: rgba(167, 139, 250, 0.14);
   --teal: #2dd4bf;
-  --teal-soft: rgba(45, 212, 191, 0.15);
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.22);
-  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
-  --backdrop: rgba(8, 12, 20, 0.62);
-  --tip-bg: #263143;
-  --tip-text: #f1f5f9;
-  --scroll-thumb: rgba(226, 232, 240, 0.14);
-  --scroll-thumb-hover: rgba(226, 232, 240, 0.24);
+  --teal-soft: rgba(45, 212, 191, 0.14);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-lg: 0 28px 68px rgba(0, 0, 0, 0.72);
+  --backdrop: rgba(4, 6, 11, 0.72);
+  --tip-bg: #1a2233;
+  --tip-text: #f8fafc;
+  --scroll-thumb: rgba(255, 255, 255, 0.12);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.24);
+  --radius: 12px;
+  --font: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -88,14 +52,16 @@
 html, body {
   margin: 0;
   height: 100%;
-  background: radial-gradient(960px 460px at 75% -8%, var(--bg-glow), transparent 65%), var(--bg);
+  background:
+    radial-gradient(780px 380px at 80% -12%, var(--bg-glow), transparent 65%),
+    radial-gradient(640px 360px at 18% -10%, var(--bg-glow-2), transparent 65%),
+    var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: 14.5px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
-  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 a { color: var(--brand-text); text-decoration: none; }
@@ -4077,4 +4043,245 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-
   .prep-source-grid { grid-template-columns: 1fr; }
   .meeting-prep-card { padding: 20px 18px; }
   .mobile-nav { grid-template-columns: repeat(4, 1fr); }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   AURA 2 CORP — Contraste Obsidian & Glass + Painéis Copiloto Visuais (v23)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Contraste real em 3 camadas: Sidebar Obsidian (#0b0e15) → Fundo (#080a0f) → Cartões (#121722) */
+.sidebar {
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+.topbar {
+  background: rgba(11, 14, 21, 0.82);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pane-head,
+.agenda-side,
+.agenda-command-bar,
+.sp-banner {
+  background: rgba(11, 14, 21, 0.72);
+  border-color: var(--border-subtle);
+}
+
+.sp-flow-bar {
+  background: var(--surface-recess);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.clip-bridge {
+  background: rgba(18, 23, 34, 0.7);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-box,
+.field input, .field select, .field textarea, .mini-select, .filter-input, .composer-input,
+.prep-input,
+.vault-picker-btn {
+  background: var(--surface-recess);
+  border-color: var(--border);
+}
+
+.aura-hero {
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.12) 0%, rgba(18, 23, 34, 0.92) 55%, rgba(6, 182, 212, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.aura-hero-orb {
+  background: var(--brand-grad);
+  box-shadow: 0 0 32px rgba(56, 189, 248, 0.35);
+}
+
+/* Botões primários luminosos em gradiente Indigo → Ciano (leves e modernos) */
+.btn-primary {
+  background: var(--brand-grad);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 4px 16px rgba(6, 182, 212, 0.25);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--brand-grad-hover);
+  box-shadow: 0 6px 22px rgba(6, 182, 212, 0.38);
+  transform: translateY(-1px);
+}
+.btn-primary.recording {
+  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  box-shadow: 0 4px 18px rgba(244, 63, 94, 0.36);
+}
+
+.btn-subtle {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.btn-subtle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--border-strong);
+}
+
+.aura-comp-send {
+  background: var(--brand-grad);
+  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.28);
+}
+.aura-comp-send:hover {
+  background: var(--brand-grad-hover);
+}
+
+.aura-turn.user .aura-bubble {
+  background: var(--brand-grad);
+  border: none;
+  color: #ffffff;
+}
+
+.prep-lens-pill.active,
+.cal-day.selected,
+.radar-filter-btn.active,
+.voice-mode-btn.active {
+  background: var(--brand-grad);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.aura-pulse-card,
+.aura-action-tile,
+.meeting-prep-card,
+.sp-onboard-card,
+.agenda-empty-card,
+.clean-item,
+.deliverable-card,
+.agenda-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.aura-action-tile:hover,
+.aura-pulse-card:hover {
+  background: var(--surface-2);
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow-md);
+}
+
+.aura-home-composer {
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+}
+
+/* Guias visuais para Possibilidades & Insights e Conversa & Comandos */
+.copilot-guide {
+  max-width: 440px;
+  margin: 22px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.copilot-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.copilot-guide-head .empty-icon {
+  margin: 0;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.copilot-guide-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.copilot-guide-sub {
+  font-size: 13px;
+  color: var(--text-3);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.copilot-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copilot-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.copilot-guide-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 6px;
+  flex-shrink: 0;
+  background: var(--brand);
+}
+.copilot-guide-dot.ok { background: var(--ok); }
+.copilot-guide-dot.warn { background: var(--warn); }
+.copilot-guide-dot.violet { background: var(--violet); }
+
+.copilot-guide-item strong {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+}
+.copilot-guide-item span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.copilot-prompt-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.copilot-prompt-btn {
+  text-align: left;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: all 0.14s ease;
+}
+
+.copilot-prompt-btn:hover {
+  border-color: var(--brand-border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.copilot-prompt-btn::after {
+  content: "→";
+  color: var(--brand-text);
+  font-weight: 700;
 }

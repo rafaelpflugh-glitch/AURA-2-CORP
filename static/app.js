@@ -50,7 +50,6 @@ const state = {
   authEnabled: false,
   booted: false,
   deferredInstallPrompt: null,
-  theme: "light",
   forceFullMeetingView: false,
   liveRecStartedAt: null,
   liveRecTimerHandle: null,
@@ -221,52 +220,7 @@ async function bootAppData() {
   setInterval(() => refreshSharePoint(true), 45000);
 }
 
-// ─── Tema Visual (Claro Executivo padrão / Escuro Suave) ────────────────────
-
-function getCurrentTheme() {
-  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-}
-
-function applyTheme(theme, persist = true) {
-  const mode = theme === "dark" ? "dark" : "light";
-  state.theme = mode;
-  document.documentElement.setAttribute("data-theme", mode);
-  if (persist) {
-    try { localStorage.setItem("aura_theme", mode); } catch (_) {}
-  }
-  const meta = $("metaThemeColor");
-  if (meta) meta.setAttribute("content", mode === "dark" ? "#141a24" : "#f3f6fb");
-
-  const isDark = mode === "dark";
-  // No tema claro, mostra a Lua para trocar pro Escuro Suave; no escuro, mostra o Sol para voltar pro Claro
-  $("themeIconSun")?.classList.toggle("hidden", !isDark);
-  $("themeIconMoon")?.classList.toggle("hidden", isDark);
-  $("topThemeSun")?.classList.toggle("hidden", !isDark);
-  $("topThemeMoon")?.classList.toggle("hidden", isDark);
-  if ($("themeToggleLabel")) {
-    $("themeToggleLabel").textContent = isDark ? "Tema Claro (Leve)" : "Tema Escuro Suave";
-  }
-
-  // Re-renderiza fluxograma Mermaid com cores do tema ativo se houver um aberto
-  if (state.currentMeeting?.deliverables?.flowchart) {
-    renderDeliverables(state.currentMeeting.deliverables);
-  }
-}
-
-function initTheme() {
-  let saved = "light";
-  try { saved = localStorage.getItem("aura_theme") || "light"; } catch (_) {}
-  applyTheme(saved, false);
-}
-
-function toggleTheme() {
-  const next = getCurrentTheme() === "dark" ? "light" : "dark";
-  applyTheme(next, true);
-  toast(next === "light" ? "Tema Claro Executivo ativado." : "Tema Escuro Suave ativado.", "info");
-}
-
 async function init() {
-  initTheme();
   initPwa();
   initTooltips();
   bindEvents();
@@ -1008,14 +962,32 @@ function renderAnalysis(analysis) {
     if (demoBtn) demoBtn.addEventListener("click", loadDemoMeeting);
 
     radar.innerHTML = `
-      <div class="empty">
-        <div class="empty-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
-          </svg>
+      <div class="copilot-guide">
+        <div class="copilot-guide-head">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+            </svg>
+          </div>
+          <div>
+            <div class="copilot-guide-title">Possibilidades & Insights</div>
+            <div class="copilot-guide-sub">O painel estratégico automático da reunião. Ele se preenche sozinho enquanto a sala conversa ou ao clicar em <strong>Analisar</strong>.</div>
+          </div>
         </div>
-        <div class="empty-title">Possibilidades & Insights</div>
-        Durante a conversa, novas oportunidades, perguntas estratégicas e continuidade de reuniões passadas aparecem aqui.
+        <div class="copilot-guide-list">
+          <div class="copilot-guide-item">
+            <span class="copilot-guide-dot"></span>
+            <div><strong>Oportunidades & Pilotos</strong><span>Identifica soluções digitais, melhorias de processo e ideias de negócio citadas na fala.</span></div>
+          </div>
+          <div class="copilot-guide-item">
+            <span class="copilot-guide-dot violet"></span>
+            <div><strong>Perguntas Estratégicas</strong><span>Sugere perguntas inteligentes para você destravar decisões durante a reunião.</span></div>
+          </div>
+          <div class="copilot-guide-item">
+            <span class="copilot-guide-dot warn"></span>
+            <div><strong>Riscos & Continuidade</strong><span>Cruza com reuniões anteriores do mesmo cofre e aponta pendências ou gargalos.</span></div>
+          </div>
+        </div>
       </div>`;
     return;
   }
@@ -1175,10 +1147,33 @@ function renderChat(history) {
   const feed = $("chatFeed");
   if (!history.length) {
     feed.innerHTML = `
-      <div class="empty">
-        <div class="empty-title">Conversa & Comandos</div>
-        Pergunte sobre a reunião ou fale algo como <em>"tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde"</em> — o copiloto já cria na Agenda.
+      <div class="copilot-guide">
+        <div class="copilot-guide-head">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+          <div>
+            <div class="copilot-guide-title">Conversa Silenciosa & Comandos</div>
+            <div class="copilot-guide-sub">Seu chat privado com a AURA usando o contexto desta reunião, anexos e histórico do cofre. Também cria compromissos direto na Agenda.</div>
+          </div>
+        </div>
+        <div class="copilot-prompt-chips">
+          <button type="button" class="copilot-prompt-btn" data-chat-quick="Resuma o que foi discutido e decidido até agora">Resuma o que foi decidido até agora</button>
+          <button type="button" class="copilot-prompt-btn" data-chat-quick="Sugira 3 perguntas estratégicas que eu deveria fazer agora nesta reunião">Sugira 3 perguntas estratégicas pra agora</button>
+          <button type="button" class="copilot-prompt-btn" data-chat-quick="Agende uma reunião de follow-up amanhã às 10h com a equipe">Agendar follow-up amanhã às 10h</button>
+        </div>
       </div>`;
+    feed.querySelectorAll("[data-chat-quick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inp = $("chatInput");
+        if (inp) {
+          inp.value = btn.dataset.chatQuick;
+          inp.focus();
+        }
+      });
+    });
     return;
   }
   const kindLabel = { reuniao: "Reunião", prazo: "Prazo", lembrete: "Lembrete", tarefa: "Tarefa" };
@@ -1306,32 +1301,21 @@ async function renderDeliverables(deliverables) {
 
   container.innerHTML = html;
 
-  // Renderiza o Fluxograma Mermaid em SVG real (adaptado ao tema Claro ou Escuro Suave)
+  // Renderiza o Fluxograma Mermaid em SVG real (Tema Obsidian & Glass)
   if (deliverables.flowchart?.mermaid_code && window.mermaid) {
     try {
-      const isDark = getCurrentTheme() === "dark";
       window.mermaid.initialize({
         startOnLoad: false,
-        theme: isDark ? "dark" : "default",
-        themeVariables: isDark
-          ? {
-              darkMode: true,
-              background: "#141a24",
-              primaryColor: "#1b2331",
-              primaryTextColor: "#f1f5f9",
-              primaryBorderColor: "#3b82f6",
-              lineColor: "#8896ab",
-              fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
-            }
-          : {
-              darkMode: false,
-              background: "#f3f6fb",
-              primaryColor: "#ffffff",
-              primaryTextColor: "#0f172a",
-              primaryBorderColor: "#1b6ec2",
-              lineColor: "#64748b",
-              fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
-            },
+        theme: "dark",
+        themeVariables: {
+          darkMode: true,
+          background: "#0c1018",
+          primaryColor: "#151b29",
+          primaryTextColor: "#f8fafc",
+          primaryBorderColor: "#38bdf8",
+          lineColor: "#8695ad",
+          fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
+        },
       });
       const renderId = "flow_" + Date.now();
       const { svg } = await window.mermaid.render(renderId, deliverables.flowchart.mermaid_code);
@@ -3327,7 +3311,7 @@ function renderAuraHomeFeed(history) {
           if (mermaidId && c.mermaid_code && window.mermaid) {
             setTimeout(async () => {
               try {
-                window.mermaid.initialize({ startOnLoad: false, theme: getCurrentTheme() === "dark" ? "dark" : "default" });
+                window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
                 const { svg } = await window.mermaid.render(`svg_${mermaidId}`, c.mermaid_code);
                 const el = document.getElementById(mermaidId);
                 if (el) el.innerHTML = svg;
@@ -4310,10 +4294,6 @@ function bindEvents() {
     $("minutesExportDropdown")?.classList.add("hidden");
     stopMicTest();
   });
-
-  // Seletor 1-clique Tema Claro Executivo / Escuro Suave
-  $("btnToggleTheme")?.addEventListener("click", toggleTheme);
-  $("btnTopTheme")?.addEventListener("click", toggleTheme);
 
   // Etapa 1 — Preparação Visual da Reunião
   $("prepMeetingTitle")?.addEventListener("change", () => {
