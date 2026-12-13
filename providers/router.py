@@ -215,18 +215,20 @@ class RoutedAIProvider(AIProvider):
 
         if deep:
             _add(self.prefs.ai.deep_llm, self.prefs.ai.deep_model, True)
-            # Fallbacks resilientes para Deep LLM em caso de erro 429 / chave ausente
+            # Fallbacks resilientes para Deep LLM em caso de erro 429 / chave ausente / modelo indisponível
             _add("gemini_hydrogen", "gemini-4-hydrogen", True)
             _add("gemini", "gemini-3.8-flash", True)
             _add("gemini_flash_lite", "gemini-3.5-flash-lite", False)
+            _add("gemini", "gemini-2.5-flash", True)
             _add("groq", "llama-3.3-70b-versatile", False)
             _add("claude", self.cfg.claude_model, True)
             _add("openrouter", "meta-llama/llama-3.3-70b-instruct:free", False)
             _add("openai", "gpt-4.1-mini", True)
         else:
             _add(self.prefs.ai.fast_llm, self.prefs.ai.fast_model, False)
-            # Fallbacks resilientes para Fast LLM em caso de erro 429 / chave ausente
+            # Fallbacks resilientes para Fast LLM em caso de erro 429 / chave ausente / modelo indisponível
             _add("gemini_flash_lite", "gemini-3.5-flash-lite", False)
+            _add("gemini", "gemini-2.5-flash", False)
             _add("groq", "llama-3.3-70b-versatile", False)
             _add("gemini_hydrogen", "gemini-4-hydrogen", False)
             _add("openrouter", "meta-llama/llama-3.3-70b-instruct:free", False)
@@ -388,10 +390,18 @@ async def test_single_provider(provider_id: str, cfg: AppConfig, prefs: AuraPref
         key = keys.gemini_api_key or cfg.gemini_api_key
         if not key:
             raise ValueError("Informe a Google Gemini API Key (aistudio.google.com).")
-        model = p.ai.deep_model if p.ai.deep_llm in ("gemini_hydrogen", "gemini_neon_high") else "gemini-3.5-flash-lite"
-        prov = GeminiProvider(api_key=key, live_model="gemini-3.5-flash-lite", deep_model=model)
-        reply = await prov.generate_text("Responda apenas: OK", "Responda literalmente OK.", deep=False)
-        return {"ok": True, "provider": "gemini", "reply": reply[:40]}
+        last_err: Exception | None = None
+        for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-4-hydrogen"):
+            try:
+                prov = GeminiProvider(api_key=key, live_model=m, deep_model=m)
+                reply = await prov.generate_text("Responda apenas: OK", "Responda literalmente OK.", deep=False)
+                return {"ok": True, "provider": f"gemini ({m})", "reply": reply[:40]}
+            except Exception as exc:
+                last_err = exc
+                if "404" in str(exc) or "not found" in str(exc).lower():
+                    continue
+                raise
+        raise last_err or RuntimeError("Não foi possível conectar ao Gemini.")
 
     if pid == "claude":
         key = keys.claude_api_key or cfg.claude_api_key
