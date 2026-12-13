@@ -53,6 +53,9 @@ const state = {
   forceFullMeetingView: false,
   liveRecStartedAt: null,
   liveRecTimerHandle: null,
+  vadCaptures: [],
+  chunkUploadQueue: Promise.resolve(),
+  channelTails: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1211,12 +1214,18 @@ function renderChat(history) {
       <div class="chat-msg ${msg.role}">
         <div>${escapeHtml(msg.text)}</div>
         ${chipsHtml}
-        <div class="chat-time">${escapeHtml(msg.time || "")}</div>
+        <div class="chat-time" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span>${escapeHtml(msg.time || "")}</span>
+          ${msg.role === "assistant" && msg.text ? `<button type="button" class="tts-speak-btn" data-tts-text="${escapeHtml(msg.text)}">🔊 Ouvir</button>` : ""}
+        </div>
       </div>`;
     })
     .join("");
   feed.querySelectorAll("[data-open-agenda]").forEach((btn) => {
     btn.addEventListener("click", () => switchMainView("agenda"));
+  });
+  feed.querySelectorAll("[data-tts-text]").forEach((btn) => {
+    btn.addEventListener("click", () => speakAuraText(btn.dataset.ttsText, btn));
   });
   feed.scrollTop = feed.scrollHeight;
 }
@@ -1588,52 +1597,292 @@ async function stopAndSaveFullAudio(meetingId) {
   } catch (_) {}
 }
 
+function encodeWav16kMono(int16Samples) {
+  const sampleRate = 16000;
+  const numChannels = 1;
+  const bytesPerSample = 2;
+  const dataSize = int16Samples.length * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+  let offset = 44;
+  for (let i = 0; i < int16Samples.length; i++) {
+    view.setInt16(offset, int16Samples[i], true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function concatInt16Arrays(chunks) {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Int16Array(total);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+function updateLiveAudioMeter(rms) {
+  const fill = $("liveAudioMeterFill");
+  if (!fill) return;
+  const pct = Math.min(100, Math.round(rms * 420));
+  fill.style.width = `${pct}%`;
+}
+
+function createChannelVadCapture(audioCtx, mediaStream, channelName, onFlushWav) {
+  const SAMPLE_RATE = 16000;
+  const OVERLAP_SAMPLES = Math.round(1.5 * SAMPLE_RATE); // 1,5 s de sobreposição
+  const MIN_SPEECH_SAMPLES = Math.round(2.2 * SAMPLE_RATE);
+  const MAX_CHUNK_SAMPLES = Math.round(12.0 * SAMPLE_RATE);
+  const SILENCE_HANGOVER_MS = 1150;
+  const VAD_RMS_THRESHOLD = 0.011;
+
+  const src = audioCtx.createMediaStreamSource(mediaStream);
+  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  // Conecta com ganho 0 ao destino para o ScriptProcessor rodar sem dar eco/retorno de áudio
+  const silentSink = audioCtx.createGain();
+  silentSink.gain.value = 0;
+  src.connect(processor);
+  processor.connect(silentSink);
+  silentSink.connect(audioCtx.destination);
+
+  let bufChunks = [];
+  let bufSamples = 0;
+  let overlapTail = new Int16Array(0);
+  let hasSpeech = false;
+  let lastSpeechAt = 0;
+  let stopped = false;
+
+  const flush = (force = false) => {
+    if (!bufSamples) return;
+    const raw = concatInt16Arrays(bufChunks);
+    bufChunks = [];
+    bufSamples = 0;
+
+    const shouldSend = hasSpeech && (raw.length >= Math.round(0.6 * SAMPLE_RATE) || force);
+    hasSpeech = false;
+
+    if (!shouldSend) {
+      // Guarda apenas uma cauda curta se for silêncio
+      overlapTail = raw.length > OVERLAP_SAMPLES ? raw.slice(raw.length - OVERLAP_SAMPLES) : raw;
+      return;
+    }
+
+    // Pré-anexa 1,5 s de overlap do bloco anterior para nunca cortar palavras na fronteira
+    const combined = overlapTail.length > 0 ? concatInt16Arrays([overlapTail, raw]) : raw;
+    overlapTail = raw.length > OVERLAP_SAMPLES ? raw.slice(raw.length - OVERLAP_SAMPLES) : raw;
+
+    const wavBlob = encodeWav16kMono(combined);
+    onFlushWav(wavBlob, channelName);
+  };
+
+  processor.onaudioprocess = (e) => {
+    if (stopped) return;
+    const input = e.inputBuffer.getChannelData(0);
+    // RMS leve em CPU
+    let sumSq = 0;
+    for (let i = 0; i < input.length; i += 2) {
+      const s = input[i];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, input.length / 2));
+    updateLiveAudioMeter(rms);
+
+    const pcmBuf = downsampleTo16kPCM(input, audioCtx.sampleRate);
+    const pcm16 = new Int16Array(pcmBuf);
+    const now = Date.now();
+
+    if (rms >= VAD_RMS_THRESHOLD) {
+      hasSpeech = true;
+      lastSpeechAt = now;
+    }
+
+    // Só acumula quando já há fala ou mantém pré-buffer curto (0,75 s) antes da fala começar
+    bufChunks.push(pcm16);
+    bufSamples += pcm16.length;
+
+    if (!hasSpeech && bufSamples > Math.round(0.9 * SAMPLE_RATE)) {
+      const flat = concatInt16Arrays(bufChunks);
+      const keep = flat.slice(Math.max(0, flat.length - Math.round(0.6 * SAMPLE_RATE)));
+      bufChunks = [keep];
+      bufSamples = keep.length;
+      return;
+    }
+
+    if (hasSpeech) {
+      const silenceElapsed = now - lastSpeechAt;
+      const reachedPause = bufSamples >= MIN_SPEECH_SAMPLES && silenceElapsed >= SILENCE_HANGOVER_MS;
+      const reachedMax = bufSamples >= MAX_CHUNK_SAMPLES;
+      if (reachedPause || reachedMax) {
+        flush(false);
+      }
+    }
+  };
+
+  return {
+    flush: () => flush(true),
+    stop: () => {
+      stopped = true;
+      flush(true);
+      try { processor.disconnect(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+      try { silentSink.disconnect(); } catch (_) {}
+    },
+  };
+}
+
+function enqueueChunkTranscription(meetingId, wavBlob, channelName) {
+  if (!meetingId || !wavBlob || wavBlob.size < 600) return;
+  state.chunkUploadQueue = state.chunkUploadQueue
+    .then(async () => {
+      if (!state.currentMeeting || state.currentMeeting.id !== meetingId) return;
+      const form = new FormData();
+      form.append("file", wavBlob, `chunk_${channelName}.wav`);
+      form.append("channel", channelName);
+      form.append("previous_tail", state.channelTails[channelName] || "");
+
+      const ib = $("interimBox");
+      const it = $("interimText");
+      if (ib && it && state.isListening) {
+        ib.classList.remove("hidden");
+        it.textContent = channelName === "system" ? "Transcrevendo áudio do PC…" : "Transcrevendo fala…";
+      }
+
+      const res = await api(`/api/meetings/${meetingId}/transcribe-chunk`, { method: "POST", body: form });
+      if (ib && it) {
+        ib.classList.add("hidden");
+        it.textContent = "";
+      }
+      if (!res.skipped && res.segment && state.currentMeeting?.id === meetingId) {
+        state.currentMeeting.transcript.push(res.segment);
+        state.channelTails[channelName] = res.text || res.segment.text || "";
+        renderTranscript(state.currentMeeting.transcript);
+        updateMeetingStage();
+      }
+    })
+    .catch((err) => {
+      if ($("interimBox")) $("interimBox").classList.add("hidden");
+      toast(err.message || "Erro ao transcrever bloco de áudio.", "error");
+    });
+}
+
+async function acquireAudioStreamsBySource(source) {
+  const streams = [];
+  let micStream = null;
+  let sysStream = null;
+
+  if (source === "mic" || source === "both") {
+    // Microfone (sala/voz própria): filtros ATIVOS (eco, ruído e ganho)
+    const audioConstraint = state.selectedMicId
+      ? { deviceId: { exact: state.selectedMicId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+      : { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+    streams.push(micStream);
+  }
+  if (source === "system" || source === "both") {
+    // Áudio do PC/Aba (Teams/Meet/Zoom): filtros DESATIVADOS para preservar nitidez da voz remota
+    try {
+      sysStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (_) {
+      sysStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    }
+    sysStream.getVideoTracks().forEach((t) => t.stop());
+    if (!sysStream.getAudioTracks().length) {
+      throw new Error("Marque 'Compartilhar áudio' ao selecionar a janela ou guia.");
+    }
+    streams.push(sysStream);
+  }
+  return { streams, micStream, sysStream };
+}
+
 async function startListening() {
   if (!state.currentMeeting) return;
   pauseWakeWordTemporarily();
   stopMicTest();
-  const engine = state.config?.live_transcription_mode || "gemini_live";
+  const engine = state.config?.live_transcription_mode || "slot_stt";
+  const sttSlot = state.preferences?.ai?.stt_provider || "groq_whisper";
+  const isLocalOnly = Boolean(state.currentMeeting.local_only || state.preferences?.ai?.preset === "local_only");
   const source = state.audioSource;
 
-  if (engine === "browser") {
+  if (isLocalOnly || engine === "browser" || sttSlot === "local_whisper") {
     startBrowserSpeech();
     return;
   }
 
+  const useGeminiLiveWs = engine === "gemini_live" && sttSlot === "gemini_live";
+
   try {
     setStatus("Conectando…", "busy");
-    const streams = [];
-
-    if (source === "mic" || source === "both") {
-      const audioConstraint = state.selectedMicId
-        ? { deviceId: { exact: state.selectedMicId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-      streams.push(await navigator.mediaDevices.getUserMedia({ audio: audioConstraint }));
-    }
-    if (source === "system" || source === "both") {
-      const sysStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      sysStream.getVideoTracks().forEach((t) => t.stop());
-      if (!sysStream.getAudioTracks().length) {
-        throw new Error("Marque 'Compartilhar áudio' ao selecionar a janela ou guia.");
-      }
-      streams.push(sysStream);
-    }
+    const { streams, micStream, sysStream } = await acquireAudioStreamsBySource(source);
 
     state.mediaStreams = streams;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const audioCtx = new AudioCtx();
     state.audioCtx = audioCtx;
 
+    // Gravação integral contínua em disco local (.webm) para auditoria e reprocessamento
     const merger = audioCtx.createGain();
     const recordDest = audioCtx.createMediaStreamDestination();
     for (const st of streams) audioCtx.createMediaStreamSource(st).connect(merger);
     merger.connect(recordDest);
     startFullAudioRecorder(recordDest.stream);
 
+    if (!useGeminiLiveWs) {
+      // Rodada 2: Pipeline Profissional VAD + 16 kHz Mono + Overlap 1,5s + Glossário + Separação Mic vs PC
+      const meetingId = state.currentMeeting.id;
+      state.vadCaptures = [];
+      state.channelTails = {};
+      state.chunkUploadQueue = Promise.resolve();
+
+      const onFlush = (wavBlob, chName) => enqueueChunkTranscription(meetingId, wavBlob, chName);
+      if (micStream) {
+        state.vadCaptures.push(createChannelVadCapture(audioCtx, micStream, "mic", onFlush));
+      }
+      if (sysStream) {
+        state.vadCaptures.push(createChannelVadCapture(audioCtx, sysStream, "system", onFlush));
+      }
+
+      state.isListening = true;
+      updateListenButton(true);
+      const hint = $("liveEngineHint");
+      if (hint) {
+        const chTxt = source === "both" ? "Mic + PC separados" : source === "system" ? "Áudio PC (filtros OFF)" : "Microfone (filtros ON)";
+        hint.textContent = `${chTxt} · VAD + 16 kHz + Overlap 1,5s · Glossário CPA ativo`;
+      }
+      setStatus("Ouvindo", "live");
+      startAutoAnalyzeLoop();
+      return;
+    }
+
+    // Modo WebSocket Gemini Live Streaming
     const processor = audioCtx.createScriptProcessor(4096, 1, 1);
     state.processorNode = processor;
+    const silentSink = audioCtx.createGain();
+    silentSink.gain.value = 0;
     merger.connect(processor);
-    processor.connect(audioCtx.destination);
+    processor.connect(silentSink);
+    silentSink.connect(audioCtx.destination);
 
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${wsProto}://${location.host}/ws/live-transcribe/${state.currentMeeting.id}`);
@@ -1659,6 +1908,7 @@ async function startListening() {
         if (data.segment && state.currentMeeting) {
           state.currentMeeting.transcript.push(data.segment);
           renderTranscript(state.currentMeeting.transcript);
+          updateMeetingStage();
         }
       } else if (data.type === "error") {
         setStatus("Erro", "error");
@@ -1674,8 +1924,12 @@ async function startListening() {
     ws.onclose = () => { if (state.isListening) stopListening(); };
 
     processor.onaudioprocess = (e) => {
+      const input = e.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
+      updateLiveAudioMeter(Math.sqrt(sumSq / Math.max(1, input.length / 4)));
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(downsampleTo16kPCM(e.inputBuffer.getChannelData(0), audioCtx.sampleRate));
+        ws.send(downsampleTo16kPCM(input, audioCtx.sampleRate));
       }
     };
   } catch (err) {
@@ -1747,6 +2001,15 @@ async function stopListening() {
   resumeWakeWordIfArmed();
   $("interimBox").classList.add("hidden");
 
+  if (state.vadCaptures?.length) {
+    const caps = state.vadCaptures;
+    state.vadCaptures = [];
+    for (const c of caps) {
+      try { c.stop(); } catch (_) {}
+    }
+  }
+  updateLiveAudioMeter(0);
+
   if (state.speechRec) {
     const rec = state.speechRec;
     state.speechRec = null;
@@ -1761,6 +2024,7 @@ async function stopListening() {
   }
 
   await stopAndSaveFullAudio(activeMeetingId);
+  await state.chunkUploadQueue.catch(() => {});
 
   if (state.processorNode) {
     try { state.processorNode.disconnect(); } catch (_) {}
@@ -2656,6 +2920,166 @@ async function loadDemoMeeting() {
   toast("Exemplo carregado. Clique em 'Analisar' no topo.", "success");
 }
 
+// ─── Motor de Voz Natural da AURA (TTS com streaming por frase & Testar Voz) ──
+
+const auraTts = {
+  token: 0,
+  audioEl: null,
+  objectUrl: null,
+  activeBtn: null,
+};
+
+function stopAuraTts() {
+  auraTts.token += 1;
+  if (auraTts.audioEl) {
+    try {
+      auraTts.audioEl.pause();
+      auraTts.audioEl.src = "";
+    } catch (_) {}
+    auraTts.audioEl = null;
+  }
+  if (auraTts.objectUrl) {
+    try { URL.revokeObjectURL(auraTts.objectUrl); } catch (_) {}
+    auraTts.objectUrl = null;
+  }
+  try { window.speechSynthesis?.cancel(); } catch (_) {}
+  if (auraTts.activeBtn) {
+    auraTts.activeBtn.classList.remove("speaking");
+    if (auraTts.activeBtn.dataset.origLabel) {
+      auraTts.activeBtn.textContent = auraTts.activeBtn.dataset.origLabel;
+    }
+    auraTts.activeBtn = null;
+  }
+}
+
+async function fetchTtsSentence(sentence, overrides = {}) {
+  const resp = await fetch("/api/tts/synthesize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: sentence,
+      voice: overrides.voice || undefined,
+      speed: overrides.speed !== undefined ? overrides.speed : undefined,
+      provider: overrides.provider || undefined,
+      local_only: Boolean(state.currentMeeting?.local_only || state.preferences?.ai?.preset === "local_only"),
+    }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.detail || `Erro TTS HTTP ${resp.status}`);
+  }
+  const ct = (resp.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json")) {
+    return { browser: true, data: await resp.json() };
+  }
+  return { browser: false, blob: await resp.blob() };
+}
+
+function playTtsBlob(blob, myToken) {
+  return new Promise((resolve) => {
+    if (auraTts.token !== myToken) { resolve(); return; }
+    if (auraTts.objectUrl) {
+      try { URL.revokeObjectURL(auraTts.objectUrl); } catch (_) {}
+    }
+    const url = URL.createObjectURL(blob);
+    auraTts.objectUrl = url;
+    const audio = new Audio(url);
+    auraTts.audioEl = audio;
+    audio.onended = () => resolve();
+    audio.onerror = () => resolve();
+    audio.play().catch(() => resolve());
+  });
+}
+
+function playBrowserSpeech(cleanText, speed, myToken) {
+  return new Promise((resolve) => {
+    if (auraTts.token !== myToken || !("speechSynthesis" in window)) { resolve(); return; }
+    const utt = new SpeechSynthesisUtterance(cleanText);
+    utt.lang = "pt-BR";
+    utt.rate = Math.max(0.75, Math.min(1.5, Number(speed || 1.0)));
+    utt.onend = () => resolve();
+    utt.onerror = () => resolve();
+    window.speechSynthesis.speak(utt);
+  });
+}
+
+async function speakAuraText(rawText, triggerBtn = null, overrides = {}) {
+  const wasSameBtn = Boolean(triggerBtn && auraTts.activeBtn === triggerBtn);
+  stopAuraTts();
+  if (wasSameBtn) return;
+
+  const text = (rawText || "").trim();
+  if (!text) return;
+
+  const myToken = ++auraTts.token;
+  if (triggerBtn) {
+    triggerBtn.dataset.origLabel = triggerBtn.dataset.origLabel || triggerBtn.textContent;
+    triggerBtn.classList.add("speaking");
+    triggerBtn.textContent = "■ Parar";
+    auraTts.activeBtn = triggerBtn;
+  }
+
+  try {
+    let sentences = [];
+    try {
+      const sp = await api("/api/tts/split", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      sentences = sp.sentences || [];
+    } catch (_) {
+      sentences = [text];
+    }
+    if (!sentences.length || auraTts.token !== myToken) return;
+
+    // Streaming por frase: pré-carrega a próxima frase enquanto a atual toca
+    let nextPromise = fetchTtsSentence(sentences[0], overrides);
+    for (let i = 0; i < sentences.length; i++) {
+      if (auraTts.token !== myToken) break;
+      const current = await nextPromise;
+      if (auraTts.token !== myToken) break;
+      if (i + 1 < sentences.length) {
+        nextPromise = fetchTtsSentence(sentences[i + 1], overrides).catch(() => null);
+      }
+      if (!current) continue;
+      if (current.browser) {
+        await playBrowserSpeech(current.data?.clean_text || sentences[i], current.data?.speed || 1.0, myToken);
+      } else if (current.blob) {
+        await playTtsBlob(current.blob, myToken);
+      }
+    }
+  } catch (err) {
+    toast(err.message || "Falha ao reproduzir voz.", "error");
+  } finally {
+    if (auraTts.token === myToken) {
+      stopAuraTts();
+    }
+  }
+}
+
+async function testTtsVoiceFromModal() {
+  const btn = $("btnTestTtsVoice");
+  const status = $("ttsTestStatus");
+  if (!btn) return;
+  if (auraTts.activeBtn === btn) {
+    stopAuraTts();
+    if (status) status.textContent = "Teste interrompido.";
+    return;
+  }
+
+  const voice = $("prefTtsVoice")?.value || "pt-BR-ThalitaMultilingualNeural";
+  const speed = parseFloat($("prefTtsSpeed")?.value || "1.0") || 1.0;
+  const provider = $("prefSlotTts")?.value || "edge_tts";
+  const auraName = ($("prefIdentityName")?.value || "AURA").trim() || "AURA";
+  const userName = ($("prefIdentityUser")?.value || "").trim();
+  const sample = `Olá${userName ? `, ${userName}` : ""}! Eu sou a ${auraName} do Grupo CPA. Minha voz natural está configurada e pronta para acompanhar suas reuniões.`;
+
+  if (status) status.textContent = "Sintetizando voz natural…";
+  await speakAuraText(sample, btn, { voice, speed, provider });
+  if (status) status.textContent = `Voz testada (${voice.replace("pt-BR-", "")} · ${speed.toFixed(2).replace(/0$/, "")}x).`;
+}
+
 // ─── Modais (Minha AURA / Preferências, Celular QR Code, Reprocessar) ───────
 
 let prefDraftLenses = [];
@@ -2909,7 +3333,7 @@ async function openSettingsModal() {
   );
   $("cfgCustomTerms").value = mergedTerms.join(", ");
 
-  $("cfgTranscribeMode").value = cfg.live_transcription_mode || "gemini_live";
+  $("cfgTranscribeMode").value = cfg.live_transcription_mode || "slot_stt";
   $("cfgAutoInterval").value = cfg.auto_analyze_interval_sec ?? 60;
   $("cfgParticipants").value = state.currentMeeting?.participants || "";
   $("cfgExportFolder").value = cfg.export_folder || "";
@@ -3289,6 +3713,15 @@ function renderAuraHomeFeed(history) {
     bubble.className = "aura-bubble";
     bubble.innerHTML = turn.role === "user" ? escapeHtml(turn.text) : renderMarkdown(turn.text || "");
     wrap.appendChild(bubble);
+
+    if (turn.role !== "user" && turn.text && turn.text !== "Pensando e executando…") {
+      const ttsBtn = document.createElement("button");
+      ttsBtn.type = "button";
+      ttsBtn.className = "tts-speak-btn";
+      ttsBtn.textContent = "🔊 Ouvir";
+      ttsBtn.addEventListener("click", () => speakAuraText(turn.text, ttsBtn));
+      wrap.appendChild(ttsBtn);
+    }
 
     if (turn.cards && turn.cards.length) {
       const cardsEl = document.createElement("div");
@@ -4486,6 +4919,7 @@ function bindEvents() {
     const v = parseFloat($("prefTtsSpeed").value || "1.0");
     if ($("prefTtsSpeedLabel")) $("prefTtsSpeedLabel").textContent = `${v.toFixed(2).replace(/0$/, "")}x`;
   });
+  $("btnTestTtsVoice")?.addEventListener("click", testTtsVoiceFromModal);
   $("btnAddLens")?.addEventListener("click", () => {
     collectLensesFromDom();
     prefDraftLenses.push({

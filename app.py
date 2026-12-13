@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -23,6 +23,16 @@ from pydantic import BaseModel
 from config import ensure_dirs, load_config, mask_secret, save_config
 from providers import get_provider, test_single_provider
 from providers.gemini_provider import GeminiProvider
+from services.audio_pipeline import (
+    deduplicate_overlap_text,
+    strip_whisper_hallucinations,
+    wav_has_speech,
+)
+from services.tts_engine import (
+    TTS_VOICES_PTBR,
+    split_sentences,
+    synthesize_speech,
+)
 from services.preferences import (
     AI_PRESETS,
     apply_preset_to_preferences,
@@ -639,6 +649,93 @@ async def api_apply_preset(payload: dict[str, Any]) -> dict[str, Any]:
     return mask_preferences_for_api(prefs)
 
 
+class TtsSynthesizeRequest(BaseModel):
+    text: str
+    voice: str | None = None
+    speed: float | None = None
+    provider: str | None = None
+    local_only: bool = False
+
+
+@app.get("/api/tts/voices")
+async def api_tts_voices() -> dict[str, Any]:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    return {
+        "provider": prefs.ai.tts_provider,
+        "voice": prefs.ai.tts_voice,
+        "speed": prefs.ai.tts_speed,
+        "voices": TTS_VOICES_PTBR,
+    }
+
+
+@app.post("/api/tts/split")
+async def api_tts_split(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_text = str((payload or {}).get("text") or "")
+    return {"sentences": split_sentences(raw_text)}
+
+
+@app.post("/api/tts/synthesize")
+async def api_tts_synthesize(req: TtsSynthesizeRequest) -> Response:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    try:
+        res = await synthesize_speech(
+            req.text,
+            cfg,
+            prefs,
+            voice=req.voice,
+            speed=req.speed,
+            provider=req.provider,
+            force_local_only=bool(req.local_only),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao sintetizar voz: {exc}") from exc
+
+    if res.get("use_browser_tts"):
+        return JSONResponse(
+            {
+                "use_browser_tts": True,
+                "clean_text": res.get("clean_text", ""),
+                "speed": res.get("speed", prefs.ai.tts_speed),
+                "provider_used": res.get("provider_used", "local_tts"),
+                "voice_used": res.get("voice_used", "browser-pt-BR"),
+            }
+        )
+    return Response(
+        content=res["audio_bytes"],
+        media_type=res.get("media_type", "audio/mpeg"),
+        headers={
+            "X-TTS-Provider": str(res.get("provider_used", "")),
+            "X-TTS-Voice": str(res.get("voice_used", "")),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/tts/test")
+async def api_tts_test(payload: dict[str, Any] | None = None) -> Response:
+    body = payload or {}
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    name = (prefs.identity.name or "AURA").strip()
+    user_part = f", {prefs.identity.user_name.strip()}" if prefs.identity.user_name.strip() else ""
+    sample_text = (
+        f"Olá{user_part}! Eu sou a {name} do Grupo CPA. "
+        "Minha voz natural está configurada e pronta para acompanhar suas reuniões."
+    )
+    req = TtsSynthesizeRequest(
+        text=str(body.get("text") or sample_text),
+        voice=body.get("voice") or None,
+        speed=float(body["speed"]) if body.get("speed") is not None else None,
+        provider=body.get("provider") or None,
+        local_only=bool(body.get("local_only", False)),
+    )
+    return await api_tts_synthesize(req)
+
+
 @app.get("/api/providers/models")
 async def api_list_models() -> dict[str, Any]:
     cfg = load_config()
@@ -899,6 +996,80 @@ async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dic
         for speaker, text in _parse_transcript_lines(raw_text)
     ]
     return {"added_count": len(added), "segments": added}
+
+
+@app.post("/api/meetings/{meeting_id}/transcribe-chunk")
+async def api_transcribe_chunk(
+    meeting_id: str,
+    file: UploadFile = File(...),
+    channel: str = Form("mic"),
+    previous_tail: str = Form(""),
+) -> dict[str, Any]:
+    """Recebe chunk 16 kHz mono WAV (com VAD e overlap de 1,5 s) e transcreve via Slot STT (Groq Whisper / fallback)."""
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if meeting.get("local_only"):
+        raise HTTPException(status_code=400, detail="Reunião 100% Local: transcrição em nuvem bloqueada.")
+
+    content = await file.read()
+    if not content or len(content) < 512:
+        return {"skipped": True, "reason": "empty"}
+
+    suffix = Path(file.filename or "chunk.wav").suffix.lower() or ".wav"
+    if suffix == ".wav" and not wav_has_speech(content):
+        return {"skipped": True, "reason": "silence"}
+
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+
+    ch = (channel or "mic").strip().lower()
+    if ch == "mic":
+        default_speaker = (prefs.identity.user_name or "").strip() or "Você (Mic)"
+    elif ch == "system":
+        default_speaker = "Participante (PC)"
+    else:
+        default_speaker = "Sala"
+
+    # Cauda recente para guiar o Whisper e deduplicar overlap de 1,5 s
+    tail = (previous_tail or "").strip()
+    if not tail:
+        recent = [s.get("text", "") for s in (meeting.get("transcript") or [])[-2:] if s.get("text")]
+        tail = " ".join(recent).strip()
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(content)
+        tmp_path = tmp.name
+
+    try:
+        raw_text = await provider.transcribe_audio_file(
+            tmp_path,
+            mime_type=file.content_type or ("audio/wav" if suffix == ".wav" else "audio/webm"),
+            previous_tail=tail,
+            meeting_title=meeting.get("title", ""),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao transcrever bloco: {exc}") from exc
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    cleaned = strip_whisper_hallucinations(raw_text)
+    if tail and cleaned:
+        cleaned = deduplicate_overlap_text(tail, cleaned)
+    if not cleaned or len(cleaned) < 2:
+        return {"skipped": True, "reason": "empty_after_clean"}
+
+    seg = _append_segment(meeting, text=cleaned, speaker=default_speaker, source=f"live_{ch}")
+    return {
+        "skipped": False,
+        "segment": seg,
+        "text": cleaned,
+        "provider": getattr(provider, "last_provider_used", provider.name),
+    }
 
 
 @app.websocket("/ws/live-transcribe/{meeting_id}")

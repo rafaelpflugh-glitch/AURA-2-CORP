@@ -13,6 +13,13 @@ from providers.base import AIProvider
 from providers.claude_provider import ClaudeProvider
 from providers.gemini_provider import GeminiProvider
 from providers.openai_compat import OpenAICompatProvider
+from services.audio_pipeline import (
+    build_whisper_glossary_prompt,
+    cleanup_temp_dirs,
+    deduplicate_overlap_text,
+    prepare_audio_chunks_for_stt,
+    strip_whisper_hallucinations,
+)
 from services.preferences import AuraPreferences, load_preferences
 from services.usage_tracker import record_audio_usage, record_token_usage
 
@@ -35,7 +42,15 @@ class GroqAudioTranscriber:
         self.model = model or "whisper-large-v3-turbo"
         self.base_url = base_url.rstrip("/")
 
-    async def transcribe(self, file_path: str, mime_type: str, glossary: list[str] | None = None) -> str:
+    async def transcribe(
+        self,
+        file_path: str,
+        mime_type: str,
+        glossary: list[str] | None = None,
+        *,
+        previous_tail: str = "",
+        meeting_title: str = "",
+    ) -> str:
         if not self.api_key:
             raise ValueError("Chave de API para Whisper (Groq/OpenAI) não configurada.")
         path = Path(file_path)
@@ -48,21 +63,25 @@ class GroqAudioTranscriber:
             "model": self.model,
             "language": "pt",
             "response_format": "json",
+            "temperature": "0",
         }
-        if glossary:
-            # Whisper aceita prompt curto com termos/siglas para guiar a grafia
-            form_data["prompt"] = "Termos e nomes frequentes: " + ", ".join(glossary[:30])
+        prompt = build_whisper_glossary_prompt(
+            glossary, previous_tail=previous_tail, meeting_title=meeting_title
+        )
+        if prompt:
+            form_data["prompt"] = prompt
 
         audio_bytes = await asyncio.to_thread(path.read_bytes)
-        files = {"file": (path.name, audio_bytes, mime_type or "audio/webm")}
+        files = {"file": (path.name, audio_bytes, mime_type or "audio/wav")}
 
         async with httpx.AsyncClient(timeout=180.0) as client:
             resp = await client.post(url, headers=headers, data=form_data, files=files)
             if resp.status_code >= 400:
                 raise RuntimeError(f"Erro na transcrição Whisper ({resp.status_code}): {resp.text[:300]}")
             payload = resp.json()
-            text = (payload.get("text") or "").strip()
-            record_audio_usage(model=self.model, feature="Transcrição Áudio (Whisper)", seconds=max(10.0, len(audio_bytes) / 16000.0))
+            raw_text = (payload.get("text") or "").strip()
+            text = strip_whisper_hallucinations(raw_text)
+            record_audio_usage(model=self.model, feature="Transcrição Áudio (Whisper)", seconds=max(5.0, len(audio_bytes) / 32000.0))
             return text
 
 
@@ -311,11 +330,18 @@ class RoutedAIProvider(AIProvider):
                 raise
         raise last_exc or RuntimeError("Nenhum provedor de IA retornou JSON válido.")
 
-    async def transcribe_audio_file(self, file_path: str, mime_type: str) -> str:
-        """Transcreve áudio usando o slot `stt_provider` com fallback automático para Gemini em caso de 429/chave ausente."""
+    async def transcribe_audio_file(
+        self,
+        file_path: str,
+        mime_type: str,
+        *,
+        previous_tail: str = "",
+        meeting_title: str = "",
+    ) -> str:
+        """Transcreve áudio usando o slot `stt_provider` com chunking+overlap 1,5 s, glossário e fallback automático."""
         if self.force_local_only or self.prefs.ai.stt_provider == "local_whisper":
             raise NotImplementedError(
-                "Modo 100% Local ativo: use a transcrição ao vivo local ou configure o Whisper local na Rodada 2."
+                "Modo 100% Local ativo: use a transcrição local do navegador ou configure o Whisper local."
             )
 
         stt = self.prefs.ai.stt_provider
@@ -361,22 +387,53 @@ class RoutedAIProvider(AIProvider):
                 "Nenhum provedor de transcrição configurado. Informe sua chave Groq (grátis) ou Gemini em 'Minha AURA'."
             )
 
-        last_exc: Exception | None = None
-        for idx, (label, engine) in enumerate(attempts):
-            try:
-                if isinstance(engine, GeminiProvider):
-                    text = await engine.transcribe_audio_file(file_path, mime_type)
-                else:
-                    text = await engine.transcribe(file_path, mime_type, glossary=glossary)
-                self.last_provider_used = label
-                self.last_fallback_used = idx > 0
-                return text
-            except Exception as exc:
-                last_exc = exc
-                if idx + 1 < len(attempts):
+        chunks, cleanup_dirs = await asyncio.to_thread(prepare_audio_chunks_for_stt, file_path)
+        try:
+            stitched_parts: list[str] = []
+            rolling_tail = previous_tail or ""
+
+            for chunk_path in chunks:
+                chunk_mime = "audio/wav" if chunk_path.suffix.lower() == ".wav" else mime_type
+                chunk_text = ""
+                last_exc: Exception | None = None
+                for idx, (label, engine) in enumerate(attempts):
+                    try:
+                        if isinstance(engine, GeminiProvider):
+                            chunk_text = await engine.transcribe_audio_file(str(chunk_path), chunk_mime)
+                        elif isinstance(engine, GroqAudioTranscriber):
+                            chunk_text = await engine.transcribe(
+                                str(chunk_path),
+                                chunk_mime,
+                                glossary=glossary,
+                                previous_tail=rolling_tail,
+                                meeting_title=meeting_title,
+                            )
+                        else:
+                            chunk_text = await engine.transcribe(str(chunk_path), chunk_mime, glossary=glossary)
+                        self.last_provider_used = label
+                        self.last_fallback_used = idx > 0
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if idx + 1 < len(attempts):
+                            continue
+                        raise
+                if last_exc is not None:
+                    raise last_exc
+
+                cleaned = strip_whisper_hallucinations(chunk_text)
+                if not cleaned:
                     continue
-                raise
-        raise last_exc or RuntimeError("Falha ao transcrever áudio.")
+                if rolling_tail:
+                    cleaned = deduplicate_overlap_text(rolling_tail, cleaned)
+                if cleaned:
+                    stitched_parts.append(cleaned)
+                    rolling_tail = " ".join((rolling_tail + " " + cleaned).split()[-30:])
+
+            return "\n".join(stitched_parts).strip()
+        finally:
+            cleanup_temp_dirs(cleanup_dirs)
 
 
 async def test_single_provider(provider_id: str, cfg: AppConfig, prefs: AuraPreferences | None = None) -> dict[str, Any]:

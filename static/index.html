@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -439,7 +439,10 @@
           <div class="live-focus-left">
             <span class="live-pill"><span class="live-pill-dot"></span>AO VIVO</span>
             <span class="live-timer" id="liveRecTimer">00:00</span>
-            <span class="live-focus-hint">AURA ouvindo e salvando áudio localmente com segurança</span>
+            <div class="live-meter" title="Nível de voz detectado pelo VAD">
+              <div class="live-meter-fill" id="liveAudioMeterFill"></div>
+            </div>
+            <span class="live-focus-hint" id="liveEngineHint">AURA ouvindo com VAD + overlap 1,5s e salvando áudio localmente</span>
           </div>
           <div class="live-focus-actions">
             <button type="button" class="btn btn-subtle" id="btnLiveMark" data-tip="Insere um marcador de destaque no ponto exato da transcrição">★ Marcar momento</button>
@@ -963,7 +966,10 @@
                 <input type="range" id="prefTtsSpeed" min="0.8" max="1.5" step="0.05" value="1.0" />
               </label>
             </div>
-            <p class="meta-subtle">O motor de síntese neural (Edge TTS + streaming por frase) e o botão "Testar voz" serão ativados na Rodada 2 usando estas preferências.</p>
+            <div class="inline-actions" style="margin-top:8px;">
+              <button type="button" class="btn btn-primary" id="btnTestTtsVoice">▶ Testar voz</button>
+              <span class="meta-subtle" id="ttsTestStatus">Motor neural PT-BR ativo com streaming por frase e limpeza automática de Markdown.</span>
+            </div>
           </div>
 
           <div class="cfg-group">
@@ -972,8 +978,9 @@
               <label class="field">
                 <span>Transcrição ao vivo</span>
                 <select id="cfgTranscribeMode">
-                  <option value="gemini_live">Gemini Live Transcribe (alta precisão)</option>
-                  <option value="browser">Navegador Chrome/Edge (gratuito)</option>
+                  <option value="slot_stt">Profissional · VAD + Overlap 1,5s (Groq Whisper / Glossário)</option>
+                  <option value="gemini_live">Gemini Live Streaming (WebSocket)</option>
+                  <option value="browser">Navegador Chrome/Edge (100% gratuito local)</option>
                 </select>
               </label>
               <label class="field">
@@ -1351,6 +1358,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>
