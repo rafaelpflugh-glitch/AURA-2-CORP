@@ -50,6 +50,10 @@ const state = {
   authEnabled: false,
   booted: false,
   deferredInstallPrompt: null,
+  theme: "light",
+  forceFullMeetingView: false,
+  liveRecStartedAt: null,
+  liveRecTimerHandle: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -217,7 +221,52 @@ async function bootAppData() {
   setInterval(() => refreshSharePoint(true), 45000);
 }
 
+// ─── Tema Visual (Claro Executivo padrão / Escuro Suave) ────────────────────
+
+function getCurrentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+}
+
+function applyTheme(theme, persist = true) {
+  const mode = theme === "dark" ? "dark" : "light";
+  state.theme = mode;
+  document.documentElement.setAttribute("data-theme", mode);
+  if (persist) {
+    try { localStorage.setItem("aura_theme", mode); } catch (_) {}
+  }
+  const meta = $("metaThemeColor");
+  if (meta) meta.setAttribute("content", mode === "dark" ? "#141a24" : "#f3f6fb");
+
+  const isDark = mode === "dark";
+  // No tema claro, mostra a Lua para trocar pro Escuro Suave; no escuro, mostra o Sol para voltar pro Claro
+  $("themeIconSun")?.classList.toggle("hidden", !isDark);
+  $("themeIconMoon")?.classList.toggle("hidden", isDark);
+  $("topThemeSun")?.classList.toggle("hidden", !isDark);
+  $("topThemeMoon")?.classList.toggle("hidden", isDark);
+  if ($("themeToggleLabel")) {
+    $("themeToggleLabel").textContent = isDark ? "Tema Claro (Leve)" : "Tema Escuro Suave";
+  }
+
+  // Re-renderiza fluxograma Mermaid com cores do tema ativo se houver um aberto
+  if (state.currentMeeting?.deliverables?.flowchart) {
+    renderDeliverables(state.currentMeeting.deliverables);
+  }
+}
+
+function initTheme() {
+  let saved = "light";
+  try { saved = localStorage.getItem("aura_theme") || "light"; } catch (_) {}
+  applyTheme(saved, false);
+}
+
+function toggleTheme() {
+  const next = getCurrentTheme() === "dark" ? "light" : "dark";
+  applyTheme(next, true);
+  toast(next === "light" ? "Tema Claro Executivo ativado." : "Tema Escuro Suave ativado.", "info");
+}
+
 async function init() {
+  initTheme();
   initPwa();
   initTooltips();
   bindEvents();
@@ -700,6 +749,7 @@ async function createNewMeeting(title = "") {
   });
   state.currentMeeting = created;
   state.segmentsAtLastAnalysis = 0;
+  state.forceFullMeetingView = false;
   if (state.activeView !== "meetings") switchMainView("meetings");
   await refreshVaults();
   await refreshMeetingsList();
@@ -710,6 +760,7 @@ async function selectMeeting(meetingId) {
   if (state.isListening) stopListening();
   state.currentMeeting = await api(`/api/meetings/${meetingId}`);
   state.segmentsAtLastAnalysis = (state.currentMeeting.transcript || []).length;
+  state.forceFullMeetingView = false;
   closeMinutesEditor();
   if (state.activeView !== "meetings") switchMainView("meetings");
   renderCurrentMeeting();
@@ -746,6 +797,100 @@ function renderLensChip() {
   renderMoveVaultSelect();
 }
 
+function getAvailableLensesList() {
+  const fromPrefs = state.preferences?.lenses;
+  if (Array.isArray(fromPrefs) && fromPrefs.length) return fromPrefs;
+  return Object.entries(LENS_SHORT_NAMES).map(([id, label]) => ({ id, label }));
+}
+
+function renderPrepView() {
+  const m = state.currentMeeting;
+  if (!m) return;
+  const titleInp = $("prepMeetingTitle");
+  if (titleInp && document.activeElement !== titleInp) {
+    titleInp.value = m.title || "";
+  }
+  const locChk = $("prepLocalOnly");
+  if (locChk) locChk.checked = Boolean(m.local_only);
+
+  const pillsHost = $("prepLensPills");
+  if (pillsHost) {
+    const activeLens = m.lens || "solucoes_digitais";
+    const lenses = getAvailableLensesList();
+    pillsHost.innerHTML = lenses
+      .map(
+        (l) =>
+          `<button type="button" class="prep-lens-pill ${l.id === activeLens ? "active" : ""}" data-prep-lens="${escapeHtml(l.id)}">${escapeHtml(LENS_SHORT_NAMES[l.id] || l.label)}</button>`
+      )
+      .join("");
+    pillsHost.querySelectorAll("[data-prep-lens]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await patchCurrentMeeting({ lens: btn.dataset.prepLens });
+        renderPrepView();
+        toast(`Lente: ${btn.textContent}`, "info");
+      });
+    });
+  }
+
+  document.querySelectorAll("[data-prep-source]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.prepSource === state.audioSource);
+  });
+}
+
+function updateMeetingStage() {
+  const m = state.currentMeeting;
+  const prepView = $("meetingPrepView");
+  const cols = $("meetingColumns");
+  const liveBar = $("liveFocusBar");
+  const btnAnalyze = $("btnAnalyzeNow");
+  const btnMinutes = $("btnGenerateMinutes");
+  if (!prepView || !cols) return;
+
+  const hasContent = Boolean(
+    m &&
+      ((m.transcript || []).length > 0 ||
+        m.live_analysis?.summary ||
+        m.final_minutes?.markdown ||
+        Object.keys(m.deliverables || {}).length > 0 ||
+        (m.attachments || []).length > 0)
+  );
+
+  const showPrep = Boolean(m && !hasContent && !state.isListening && !state.forceFullMeetingView);
+  prepView.classList.toggle("hidden", !showPrep);
+  cols.classList.toggle("hidden", showPrep);
+  if (liveBar) liveBar.classList.toggle("hidden", !state.isListening);
+
+  // Esconde botões prematuros na barra superior enquanto está na etapa de preparação
+  if (btnAnalyze) btnAnalyze.classList.toggle("hidden", showPrep);
+  if (btnMinutes) btnMinutes.classList.toggle("hidden", showPrep);
+
+  if (showPrep) {
+    renderPrepView();
+  }
+}
+
+function startLiveRecTimer() {
+  stopLiveRecTimer();
+  state.liveRecStartedAt = Date.now();
+  const el = $("liveRecTimer");
+  if (el) el.textContent = "00:00";
+  state.liveRecTimerHandle = setInterval(() => {
+    if (!state.liveRecStartedAt) return;
+    const sec = Math.floor((Date.now() - state.liveRecStartedAt) / 1000);
+    const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    if ($("liveRecTimer")) $("liveRecTimer").textContent = `${mm}:${ss}`;
+  }, 1000);
+}
+
+function stopLiveRecTimer() {
+  if (state.liveRecTimerHandle) {
+    clearInterval(state.liveRecTimerHandle);
+    state.liveRecTimerHandle = null;
+  }
+  state.liveRecStartedAt = null;
+}
+
 function renderCurrentMeeting() {
   const m = state.currentMeeting;
   if (!m) return;
@@ -757,6 +902,7 @@ function renderCurrentMeeting() {
   renderChat(m.chat_history || []);
   renderMinutes(m.final_minutes);
   renderDeliverables(m.deliverables || {});
+  updateMeetingStage();
 }
 
 function renderAttachments(attachments) {
@@ -807,7 +953,7 @@ function renderTranscript(segments) {
   feed.innerHTML = visible
     .map(
       (s) => `
-      <div class="transcript-row" data-seg-id="${escapeHtml(s.id)}">
+      <div class="transcript-row ${s.source === "marker" ? "is-highlight" : ""}" data-seg-id="${escapeHtml(s.id)}">
         <div class="transcript-meta">
           <button class="speaker-btn" data-speaker="${escapeHtml(s.speaker || "Sala")}" title="Clique para renomear este participante">${escapeHtml(s.speaker || "Sala")}</button>
           <span>${escapeHtml(s.time || "")}</span>
@@ -1160,21 +1306,32 @@ async function renderDeliverables(deliverables) {
 
   container.innerHTML = html;
 
-  // Renderiza o Fluxograma Mermaid em SVG real
+  // Renderiza o Fluxograma Mermaid em SVG real (adaptado ao tema Claro ou Escuro Suave)
   if (deliverables.flowchart?.mermaid_code && window.mermaid) {
     try {
+      const isDark = getCurrentTheme() === "dark";
       window.mermaid.initialize({
         startOnLoad: false,
-        theme: "dark",
-        themeVariables: {
-          darkMode: true,
-          background: "#0e1014",
-          primaryColor: "#1a1e26",
-          primaryTextColor: "#eceff4",
-          primaryBorderColor: "#1d74b8",
-          lineColor: "#6c7686",
-          fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
-        },
+        theme: isDark ? "dark" : "default",
+        themeVariables: isDark
+          ? {
+              darkMode: true,
+              background: "#141a24",
+              primaryColor: "#1b2331",
+              primaryTextColor: "#f1f5f9",
+              primaryBorderColor: "#3b82f6",
+              lineColor: "#8896ab",
+              fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
+            }
+          : {
+              darkMode: false,
+              background: "#f3f6fb",
+              primaryColor: "#ffffff",
+              primaryTextColor: "#0f172a",
+              primaryBorderColor: "#1b6ec2",
+              lineColor: "#64748b",
+              fontFamily: "Segoe UI Variable, Segoe UI, sans-serif",
+            },
       });
       const renderId = "flow_" + Date.now();
       const { svg } = await window.mermaid.render(renderId, deliverables.flowchart.mermaid_code);
@@ -1228,6 +1385,7 @@ async function handleAttachDocument(file) {
     state.currentMeeting.attachments = state.currentMeeting.attachments || [];
     state.currentMeeting.attachments.push(res.attachment);
     renderAttachments(state.currentMeeting.attachments);
+    updateMeetingStage();
     setStatus("Pronto", "idle");
     toast(`Documento anexado: ${res.attachment.filename}`, "success");
   } catch (err) {
@@ -1313,6 +1471,7 @@ async function toggleMicTest() {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     state.micTestStream = stream;
     $("btnTestMic").textContent = "Parar teste";
+    if ($("btnPrepTestMic")) $("btnPrepTestMic").textContent = "Parar teste";
 
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = ctx.createMediaStreamSource(stream);
@@ -1328,7 +1487,9 @@ async function toggleMicTest() {
       }
       analyser.getByteFrequencyData(data);
       const avg = data.reduce((a, b) => a + b, 0) / data.length;
-      $("micTestBar").style.width = `${Math.min(100, Math.round(avg * 1.8))}%`;
+      const pct = `${Math.min(100, Math.round(avg * 1.8))}%`;
+      $("micTestBar").style.width = pct;
+      if ($("prepMicBar")) $("prepMicBar").style.width = pct;
       state.micTestRaf = requestAnimationFrame(tick);
     };
     tick();
@@ -1345,7 +1506,9 @@ function stopMicTest() {
     state.micTestStream = null;
   }
   $("micTestBar").style.width = "0%";
+  if ($("prepMicBar")) $("prepMicBar").style.width = "0%";
   $("btnTestMic").textContent = "Testar mic";
+  if ($("btnPrepTestMic")) $("btnPrepTestMic").textContent = "Testar microfone";
 }
 
 // ─── Escuta & Gravação Integral ──────────────────────────────────────────────
@@ -1615,9 +1778,15 @@ function updateListenButton(active) {
   // Reuniões longas (1h+): impede a tela/notebook de entrar em repouso enquanto grava
   if (active) {
     acquireScreenWakeLock();
-  } else if (!wakeWord.armed) {
-    releaseScreenWakeLock();
+    startLiveRecTimer();
+    if (!state.currentMeeting?.live_analysis?.summary) {
+      switchLeftTab("transcript");
+    }
+  } else {
+    stopLiveRecTimer();
+    if (!wakeWord.armed) releaseScreenWakeLock();
   }
+  updateMeetingStage();
 }
 
 // Evita perder o áudio da reunião se a aba for fechada por engano durante a gravação
@@ -1658,6 +1827,7 @@ async function appendTranscriptSegment(text, speaker = "Sala", source = "manual"
   });
   state.currentMeeting.transcript.push(res.segment);
   renderTranscript(state.currentMeeting.transcript);
+  updateMeetingStage();
 }
 
 async function handleRenameSpeaker(oldName) {
@@ -2991,6 +3161,8 @@ function switchMainView(view) {
   } else if (isMeetings && !state.currentMeeting) {
     if (state.meetings.length > 0) selectMeeting(state.meetings[0].id);
     else createNewMeeting();
+  } else if (isMeetings && state.currentMeeting) {
+    updateMeetingStage();
   } else if (isAgenda) {
     renderCalendar();
     renderAgendaList();
@@ -3055,17 +3227,17 @@ function renderAuraHome() {
 
     grid.innerHTML = `
       <button type="button" class="aura-pulse-card tone-amber" id="pulseAgendaCard">
-        <span class="aura-pulse-kicker"><span>Agenda</span><span>${snap.agenda_pending_count || 0}</span></span>
+        <span class="aura-pulse-kicker"><span>Agenda</span><span class="aura-pulse-badge">${snap.agenda_pending_count || 0}</span></span>
         <span class="aura-pulse-title">${escapeHtml(agTitle)}</span>
         <span class="aura-pulse-sub">${escapeHtml(agSub)}</span>
       </button>
       <button type="button" class="aura-pulse-card" id="pulseMeetingCard">
-        <span class="aura-pulse-kicker"><span>Última reunião</span><span>${snap.meetings_count || 0}</span></span>
+        <span class="aura-pulse-kicker"><span>Última reunião</span><span class="aura-pulse-badge">${snap.meetings_count || 0}</span></span>
         <span class="aura-pulse-title">${escapeHtml(lmTitle)}</span>
         <span class="aura-pulse-sub">${escapeHtml(lmSub)}</span>
       </button>
       <button type="button" class="aura-pulse-card tone-green" id="pulseVaultCard">
-        <span class="aura-pulse-kicker"><span>Cofre & SharePoint</span><span>${v.encrypted ? "AES-256" : "OK"}</span></span>
+        <span class="aura-pulse-kicker"><span>Cofre & SharePoint</span><span class="aura-pulse-badge">${v.encrypted ? "AES-256" : "OK"}</span></span>
         <span class="aura-pulse-title">${escapeHtml(spTitle)}</span>
         <span class="aura-pulse-sub">${escapeHtml(spSub)}</span>
       </button>
@@ -3155,7 +3327,7 @@ function renderAuraHomeFeed(history) {
           if (mermaidId && c.mermaid_code && window.mermaid) {
             setTimeout(async () => {
               try {
-                window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
+                window.mermaid.initialize({ startOnLoad: false, theme: getCurrentTheme() === "dark" ? "dark" : "default" });
                 const { svg } = await window.mermaid.render(`svg_${mermaidId}`, c.mermaid_code);
                 const el = document.getElementById(mermaidId);
                 if (el) el.innerHTML = svg;
@@ -3600,19 +3772,32 @@ function renderSharePointView() {
 
   if (!sp.configured || !sp.exists) {
     $("spPathLabel").textContent = sp.configured ? `Pasta não encontrada: ${sp.root}` : "SharePoint / OneDrive não conectado";
-    $("spPathHint").textContent = "Clique em 'Escolher pasta…' no topo para selecionar sua pasta sincronizada. O AURA cria automaticamente as 4 subpastas organizadas.";
+    $("spPathHint").textContent = "Clique em 'Escolher pasta…' no topo para conectar sua pasta sincronizada. O AURA organiza as 4 subpastas automaticamente.";
     left.innerHTML = `
-      <div class="empty">
-        <div class="empty-title">Conecte seu SharePoint em 1 clique</div>
-        Escolha a pasta sincronizada do SharePoint ou OneDrive neste PC. O AURA cria automaticamente:<br /><br />
-        <code>01_Entrada_Celular</code> · <code>02_Atas</code> · <code>03_Entregaveis</code> · <code>04_Documentos_Pauta</code>
-        <br />
-        <button class="empty-action" id="btnSpPickInline">Escolher pasta do SharePoint…</button>
+      <div class="sp-onboard-card">
+        <div class="empty-icon" style="margin:0;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        </div>
+        <div class="empty-title" style="margin:0;">Conecte seu SharePoint em 1 clique</div>
+        <div class="clean-item-desc">Escolha a pasta sincronizada do SharePoint ou OneDrive neste PC. O AURA cria automaticamente as 4 pastas organizadas:</div>
+        <div class="sp-folder-grid">
+          <div class="sp-folder-pill"><strong>01_Entrada_Celular</strong><span>Áudios, fotos e notas</span></div>
+          <div class="sp-folder-pill"><strong>02_Atas</strong><span>Atas por Ano-Mês</span></div>
+          <div class="sp-folder-pill"><strong>03_Entregaveis</strong><span>Fluxogramas e RACI</span></div>
+          <div class="sp-folder-pill"><strong>04_Documentos_Pauta</strong><span>PDFs e planilhas</span></div>
+        </div>
+        <div style="margin-top:6px;">
+          <button class="btn btn-primary" id="btnSpPickInline">Escolher pasta do SharePoint…</button>
+        </div>
       </div>`;
     right.innerHTML = `
-      <div class="empty">
-        <div class="empty-title">Fluxo prático Celular → PC</div>
-        Mesmo com o celular na rede <strong>Convidados</strong> ou no <strong>4G</strong>, basta jogar áudios ou PDFs em <code>01_Entrada_Celular</code> pelo app do SharePoint/OneDrive — eles aparecem aqui prontos para transcrever em 1 clique.
+      <div class="sp-onboard-card">
+        <div class="empty-icon" style="margin:0;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        </div>
+        <div class="empty-title" style="margin:0;">Fluxo prático Celular → PC</div>
+        <div class="clean-item-desc">Mesmo com o celular na rede <strong>Convidados</strong> ou no <strong>4G</strong>, basta enviar áudios, fotos ou PDFs para <code>01_Entrada_Celular</code> pelo app do SharePoint ou OneDrive.</div>
+        <div class="clean-item-desc">Em poucos segundos o <strong>Fluxo Automático</strong> coloca fotos/textos direto no seu <strong>Ctrl+V</strong>, transforma áudios em Ata e envia PDFs para a biblioteca da CPA.</div>
       </div>`;
     const btn = $("btnSpPickInline");
     if (btn) btn.addEventListener("click", pickSharePointFolder);
@@ -3898,7 +4083,8 @@ function renderCalendar() {
   const cur = state.calCursor;
   const year = cur.getFullYear();
   const month = cur.getMonth();
-  $("calMonthLabel").textContent = cur.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const rawMonth = cur.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  $("calMonthLabel").textContent = rawMonth ? rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1) : "";
 
   const firstWeekday = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -3945,14 +4131,30 @@ function renderAgendaList() {
 
   if (!items.length) {
     container.innerHTML = `
-      <div class="empty">
+      <div class="agenda-empty-card">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        </div>
         <div class="empty-title">Agenda livre neste filtro</div>
-        Agende reuniões, prazos de entregas ou importe encaminhamentos direto das suas reuniões.
-        <br />
-        <button class="empty-action" id="btnEmptyAgendaAdd">+ Novo compromisso</button>
+        <div class="clean-item-desc" style="margin-bottom:14px;">Agende falando ou digitando na barra acima, ou escolha um exemplo pronto abaixo:</div>
+        <div class="aura-empty-examples" style="margin-bottom:16px;">
+          <button type="button" class="aura-example-pill" data-ag-quick="Reunião de alinhamento amanhã às 10h">Reunião amanhã 10h</button>
+          <button type="button" class="aura-example-pill" data-ag-quick="Lembrete sexta às 15h para revisar proposta">Lembrete sexta 15h</button>
+          <button type="button" class="aura-example-pill" data-ag-quick="Prazo de entrega do relatório na quinta-feira">Prazo relatório quinta</button>
+        </div>
+        <button class="btn btn-primary" id="btnEmptyAgendaAdd">+ Novo compromisso</button>
       </div>`;
     const btn = $("btnEmptyAgendaAdd");
     if (btn) btn.addEventListener("click", () => openAgendaModal({ date: state.selectedDate || today }));
+    container.querySelectorAll("[data-ag-quick]").forEach((qBtn) => {
+      qBtn.addEventListener("click", () => {
+        const inp = $("agendaCommandInput");
+        if (inp) {
+          inp.value = qBtn.dataset.agQuick;
+          inp.focus();
+        }
+      });
+    });
     return;
   }
 
@@ -4105,14 +4307,78 @@ function bindEvents() {
   document.addEventListener("click", () => {
     $("audioMenu").classList.add("hidden");
     $("lensMenu").classList.add("hidden");
+    $("minutesExportDropdown")?.classList.add("hidden");
     stopMicTest();
   });
+
+  // Seletor 1-clique Tema Claro Executivo / Escuro Suave
+  $("btnToggleTheme")?.addEventListener("click", toggleTheme);
+  $("btnTopTheme")?.addEventListener("click", toggleTheme);
+
+  // Etapa 1 — Preparação Visual da Reunião
+  $("prepMeetingTitle")?.addEventListener("change", () => {
+    const val = ($("prepMeetingTitle").value || "").trim();
+    if ($("meetingTitle")) $("meetingTitle").value = val;
+    patchCurrentMeeting({ title: val });
+  });
+  $("prepLocalOnly")?.addEventListener("change", async (e) => {
+    await patchCurrentMeeting({ local_only: e.target.checked });
+    renderPrepView();
+    toast(e.target.checked ? "Reunião bloqueada para nuvem (100% Local)." : "Bloqueio local desativado.", "info");
+  });
+  document.querySelectorAll("[data-prep-source]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.audioSource = btn.dataset.prepSource;
+      document.querySelectorAll("[data-prep-source]").forEach((b) => b.classList.toggle("active", b === btn));
+      $("audioMenu")?.querySelectorAll("[data-source]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.source === state.audioSource);
+      });
+      toast(`Fonte: ${btn.querySelector("strong")?.textContent || state.audioSource}`, "info");
+    });
+  });
+  $("btnPrepTestMic")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleMicTest();
+  });
+  $("btnPrepStart")?.addEventListener("click", () => startListening());
+  $("btnPrepDemo")?.addEventListener("click", loadDemoMeeting);
+  $("btnPrepShowFull")?.addEventListener("click", () => {
+    state.forceFullMeetingView = true;
+    updateMeetingStage();
+  });
+
+  // Etapa 2 — Barra de Foco Ao Vivo
+  $("btnLiveMark")?.addEventListener("click", async () => {
+    if (!state.currentMeeting) return;
+    await appendTranscriptSegment("★ Momento importante marcado durante a reunião", "Destaque", "marker");
+    toast("Momento marcado na transcrição!", "success");
+  });
+  $("btnLiveEndAndMinutes")?.addEventListener("click", async () => {
+    if (state.isListening) await stopListening();
+    if ((state.currentMeeting?.transcript || []).length > 0) {
+      await runFinalMinutes();
+    } else {
+      toast("Gravação encerrada. Nenhuma fala foi capturada ainda.", "info");
+    }
+  });
+
+  // Menu unificado Exportar da Ata Final
+  $("btnMinutesExportMenu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("audioMenu").classList.add("hidden");
+    $("lensMenu").classList.add("hidden");
+    $("minutesExportDropdown")?.classList.toggle("hidden");
+  });
+  $("minutesExportDropdown")?.addEventListener("click", (e) => e.stopPropagation());
 
   $("audioMenu").querySelectorAll("[data-source]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.audioSource = btn.dataset.source;
       $("audioMenu").querySelectorAll("[data-source]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
+      document.querySelectorAll("[data-prep-source]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.prepSource === state.audioSource);
+      });
       toast(`Fonte: ${btn.textContent}`, "info");
     });
   });
@@ -4180,13 +4446,18 @@ function bindEvents() {
   $("btnConfirmReprocess").addEventListener("click", runReprocess);
 
   $("btnCopyMinutes").addEventListener("click", async () => {
+    $("minutesExportDropdown")?.classList.add("hidden");
     const md = state.currentMeeting?.final_minutes?.markdown;
     if (!md) return;
     await navigator.clipboard.writeText(md);
     toast("Ata copiada.", "success");
   });
-  $("btnExportMinutes").addEventListener("click", exportMinutes);
+  $("btnExportMinutes").addEventListener("click", () => {
+    $("minutesExportDropdown")?.classList.add("hidden");
+    exportMinutes();
+  });
   $("btnPrintPdf").addEventListener("click", () => {
+    $("minutesExportDropdown")?.classList.add("hidden");
     switchLeftTab("minutes");
     closeMinutesEditor();
     setTimeout(() => window.print(), 100);

@@ -3,15 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d0f13" />
+  <meta name="theme-color" id="metaThemeColor" content="#f4f7fb" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="AURA CPA" />
   <title>AURA Corporativo · CPA</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=21" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("aura_theme") || "light";
+        document.documentElement.setAttribute("data-theme", t);
+        var m = document.getElementById("metaThemeColor");
+        if (m) m.setAttribute("content", t === "dark" ? "#141a24" : "#f4f7fb");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -62,19 +72,34 @@
         </button>
       </div>
 
-      <!-- Alternador limpo AURA / Reuniões / Agenda / SharePoint -->
-      <div class="nav-switch nav-switch-4">
-        <button class="nav-pill active" id="navAura" data-tip="Assistente AURA central — converse, resolva tarefas e acompanhe seu dia">AURA</button>
-        <button class="nav-pill" id="navMeetings" data-tip="Histórico e sala de reuniões">Reuniões</button>
-        <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">Agenda <span class="nav-count hidden" id="agendaTodayBadge">0</span></button>
-        <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">SharePoint <span class="nav-count hidden" id="spInboxBadge">0</span></button>
-      </div>
+      <!-- Navegação principal limpa e visual -->
+      <nav class="nav-switch nav-switch-4" aria-label="Navegação principal">
+        <button class="nav-pill active" id="navAura" data-tip="Assistente AURA central — converse, resolva tarefas e acompanhe seu dia">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          <span>Início · AURA</span>
+        </button>
+        <button class="nav-pill" id="navMeetings" data-tip="Histórico e sala de reuniões">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+          <span>Reuniões</span>
+        </button>
+        <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span>Agenda</span>
+          <span class="nav-count hidden" id="agendaTodayBadge">0</span>
+        </button>
+        <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>SharePoint</span>
+          <span class="nav-count hidden" id="spInboxBadge">0</span>
+        </button>
+      </nav>
 
+      <div class="sidebar-section-label">Reuniões recentes</div>
       <div class="meeting-list" id="meetingList"></div>
 
       <div class="sidebar-bottom">
         <button class="sidebar-action voice-launch-btn" id="btnOpenVoiceLive" data-tip="Conversar por voz ao vivo com a AURA (responde falando em tempo real)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
             <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
             <line x1="12" y1="19" x2="12" y2="23" />
@@ -83,22 +108,32 @@
           <span>Conversar por Voz</span>
           <span class="voice-live-pill">Live</span>
         </button>
+        <button class="sidebar-action" id="btnToggleTheme" data-tip="Alternar entre Tema Claro (leve) e Escuro Suave">
+          <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+          <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <span id="themeToggleLabel">Modo Escuro Suave</span>
+        </button>
         <button class="sidebar-action hidden" id="btnInstallPwa" data-tip="Instalar o AURA 2 CORP como aplicativo no celular ou PC">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0-4-4m4 4 4-4" />
             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
           </svg>
           <span>Instalar App</span>
         </button>
         <button class="sidebar-action" id="btnOpenMobile" data-tip="Abrir no celular por QR Code para usar na mesa da sala">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <rect x="5" y="2" width="14" height="20" rx="2" />
             <line x1="12" y1="18" x2="12.01" y2="18" />
           </svg>
           <span>Celular (QR Code)</span>
         </button>
         <button class="sidebar-action" id="btnOpenSettings" data-tip="Minha AURA — Presets de IA, chaves de API, lentes, glossário, voz e LGPD">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
@@ -106,7 +141,7 @@
           <span class="provider-dot" id="providerLabel">Grátis</span>
         </button>
         <button class="sidebar-action hidden" id="btnLogout" data-tip="Encerrar sessão protegida neste dispositivo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
             <polyline points="16 17 21 12 16 7" />
             <line x1="21" y1="12" x2="9" y2="12" />
@@ -239,6 +274,11 @@
             <button class="btn btn-subtle" id="btnSpOpenExplorer" data-tip="Abrir a pasta do SharePoint no Windows Explorer">Abrir pasta</button>
             <button class="btn btn-primary" id="btnSpPickFolder" data-tip="Selecionar a pasta sincronizada do SharePoint ou OneDrive">Escolher pasta…</button>
           </div>
+
+          <button type="button" class="icon-btn theme-top-btn" id="btnTopTheme" data-tip="Alternar tema Claro / Escuro Suave" aria-label="Alternar tema">
+            <svg id="topThemeSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            <svg id="topThemeMoon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
         </div>
       </header>
 
@@ -259,34 +299,57 @@
           <!-- 3 Cartões Visuais do Agora -->
           <div class="aura-pulse-grid" id="auraPulseGrid"></div>
 
-          <!-- Ações Rápidas em 1 Toque -->
-          <div class="aura-quick-bar">
-            <button type="button" class="aura-chip aura-chip-primary" id="qaVoiceLive">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-              <span>Falar ao vivo</span>
+          <!-- Ações Rápidas Visuais em 1 Toque (sem duplicar Falar ao vivo) -->
+          <div class="aura-quick-grid">
+            <button type="button" class="aura-action-tile tone-blue" id="qaNewMeeting">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Nova reunião</strong>
+                <small>Gravar e gerar ata</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip aura-chip-wake" id="btnToggleWakeWord" data-tip="Fica ouvindo localmente sem gastar IA: diga 'AURA' ou 'Ei, AURA' para abrir a conversa por voz estilo Alexa">
-              <span class="wake-dot" id="wakeDot"></span>
-              <span id="wakeLabel">Chamar "AURA"</span>
-            </button>
-            <label class="aura-chip" for="auraCameraInput" data-tip="Fotografe um quadro branco (vira fluxograma) ou erro/etiqueta de impressora (diagnóstico técnico + Ctrl+V)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              <span>Ler Foto / Câmera</span>
+
+            <label class="aura-action-tile tone-violet" for="auraCameraInput" data-tip="Fotografe um quadro branco (vira fluxograma) ou erro/etiqueta de impressora (diagnóstico técnico + Ctrl+V)">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Ler Foto / Câmera</strong>
+                <small>Quadro, etiqueta ou erro</small>
+              </span>
             </label>
             <input type="file" id="auraCameraInput" accept="image/*" capture="environment" hidden />
-            <button type="button" class="aura-chip" id="qaOpenRadar" data-tip="Todas as cobranças e pendências de todas as reuniões + 1 clique pro WhatsApp">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-              <span>Radar Pendências</span>
-              <span class="chip-badge hidden" id="qaRadarBadge">0</span>
+
+            <button type="button" class="aura-action-tile tone-amber" id="qaOpenRadar" data-tip="Todas as cobranças e pendências de todas as reuniões + 1 clique pro WhatsApp">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Radar Pendências <span class="chip-badge hidden" id="qaRadarBadge">0</span></strong>
+                <small>Cobranças e prazos</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip" id="qaOpenKnowledge" data-tip="Buscar em manuais técnicos, POPs, Part Numbers e documentos do SharePoint com citação da fonte">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-              <span>Cérebro CPA</span>
-              <span class="chip-badge hidden" id="qaKbBadge">0</span>
+
+            <button type="button" class="aura-action-tile tone-teal" id="qaOpenKnowledge" data-tip="Buscar em manuais técnicos, POPs, Part Numbers e documentos do SharePoint com citação da fonte">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Cérebro CPA <span class="chip-badge hidden" id="qaKbBadge">0</span></strong>
+                <small>Manuais e documentos</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip" id="qaNewMeeting">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-              <span>Nova reunião</span>
+
+            <button type="button" class="aura-action-tile tone-green aura-chip-wake" id="btnToggleWakeWord" data-tip="Fica ouvindo localmente sem gastar IA: diga 'AURA' ou 'Ei, AURA' para abrir a conversa por voz estilo Alexa">
+              <span class="tile-ico">
+                <span class="wake-dot" id="wakeDot"></span>
+              </span>
+              <span class="tile-text">
+                <strong id="wakeLabel">Chamar "AURA"</strong>
+                <small>Atalho de voz local</small>
+              </span>
             </button>
           </div>
 
@@ -321,8 +384,96 @@
         </div>
       </section>
 
-      <!-- Área Central: 2 Colunas Sóbrias (Reunião) -->
-      <section class="workspace hidden" id="meetingWorkspace">
+      <!-- Área Central: Reunião Progressiva (Etapa 1: Preparar → Etapa 2: Ao Vivo → Etapa 3: Entregáveis) -->
+      <section class="workspace-shell hidden" id="meetingWorkspace">
+        <!-- Etapa 1: Cartão Visual de Preparação (aparece quando a reunião ainda está vazia) -->
+        <div class="meeting-prep-stage hidden" id="meetingPrepView">
+          <div class="meeting-prep-card">
+            <div class="prep-badge">Etapa 1 de 3 · Preparar Sala</div>
+            <h2 class="prep-heading">Pronto para começar sua reunião</h2>
+            <p class="prep-sub">Escolha como deseja capturar o áudio e a lente de análise. Assim que iniciar, a AURA transcreve e organiza tudo em tempo real.</p>
+
+            <div class="prep-block">
+              <label class="prep-label" for="prepMeetingTitle">Nome da reunião</label>
+              <input type="text" id="prepMeetingTitle" class="prep-input" placeholder="Ex.: Alinhamento Semanal de Processos CPA" />
+            </div>
+
+            <div class="prep-block">
+              <div class="prep-label-row">
+                <span class="prep-label">Lente de foco da IA</span>
+                <label class="prep-local-toggle">
+                  <input type="checkbox" id="prepLocalOnly" />
+                  <span>100% Local (sem nuvem)</span>
+                </label>
+              </div>
+              <div class="prep-lens-pills" id="prepLensPills"></div>
+            </div>
+
+            <div class="prep-block">
+              <div class="prep-label-row">
+                <span class="prep-label">Fonte de áudio</span>
+                <div class="prep-mic-inline">
+                  <button type="button" class="btn-link" id="btnPrepTestMic">Testar microfone</button>
+                  <div class="vu-track prep-vu"><div class="vu-fill" id="prepMicBar"></div></div>
+                </div>
+              </div>
+              <div class="prep-source-grid" id="prepSourceGrid">
+                <button type="button" class="prep-source-card active" data-prep-source="mic">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+                  </span>
+                  <strong>Microfone (Sala)</strong>
+                  <small>Presencial ou sua voz</small>
+                </button>
+                <button type="button" class="prep-source-card" data-prep-source="system">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  </span>
+                  <strong>Áudio do PC / Aba</strong>
+                  <small>Teams, Meet ou Zoom</small>
+                </button>
+                <button type="button" class="prep-source-card" data-prep-source="both">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+                  </span>
+                  <strong>Mic + Áudio do PC</strong>
+                  <small>Reunião híbrida</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="prep-cta-row">
+              <button type="button" class="btn btn-primary btn-lg prep-start-btn" id="btnPrepStart">
+                <span class="rec-indicator"></span>
+                <span>Iniciar Reunião</span>
+              </button>
+              <label class="btn btn-subtle btn-lg" for="audioUploadInput">Importar Áudio</label>
+              <label class="btn btn-subtle btn-lg" for="docAttachInput">Anexar Pauta</label>
+            </div>
+
+            <div class="prep-footer-links">
+              <button type="button" class="btn-link" id="btnPrepDemo">Testar com reunião de exemplo</button>
+              <span class="prep-dot">·</span>
+              <button type="button" class="btn-link" id="btnPrepShowFull">Abrir sala completa (notas manuais)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Etapa 2: Barra de Foco Ao Vivo (visível durante gravação) -->
+        <div class="live-focus-bar hidden" id="liveFocusBar">
+          <div class="live-focus-left">
+            <span class="live-pill"><span class="live-pill-dot"></span>AO VIVO</span>
+            <span class="live-timer" id="liveRecTimer">00:00</span>
+            <span class="live-focus-hint">AURA ouvindo e salvando áudio localmente com segurança</span>
+          </div>
+          <div class="live-focus-actions">
+            <button type="button" class="btn btn-subtle" id="btnLiveMark" data-tip="Insere um marcador de destaque no ponto exato da transcrição">★ Marcar momento</button>
+            <button type="button" class="btn btn-brand" id="btnLiveEndAndMinutes" data-tip="Encerra a gravação e gera a Ata Executiva automaticamente">Encerrar e Gerar Ata</button>
+          </div>
+        </div>
+
+        <!-- Workspace Principal em 2 Colunas (Ao Vivo e Pós-Reunião / Entregáveis) -->
+        <div class="workspace" id="meetingColumns">
         <!-- Coluna Esquerda: Documento da Reunião -->
         <div class="pane pane-doc">
           <div class="pane-head">
@@ -336,14 +487,20 @@
             </div>
 
             <div class="pane-actions">
-              <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">Anexar</label>
+              <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">+ Anexar</label>
               <input type="file" id="docAttachInput" accept=".pdf,.xlsx,.xlsm,.csv,.md,.txt,.json" hidden />
               <div class="minutes-toolbar hidden" id="minutesToolbar">
                 <button class="btn-link" id="btnEditMinutes" data-tip="Editar o texto da Ata diretamente">Editar</button>
                 <button class="btn-link" id="btnOpenReprocess" data-tip="Refazer análise e ata com foco específico ou áudio completo">Reprocessar</button>
-                <button class="btn-link" id="btnCopyMinutes" data-tip="Copiar Ata em Markdown">Copiar</button>
-                <button class="btn-link" id="btnExportMinutes" data-tip="Salvar arquivo .md na pasta configurada (ex.: SharePoint)">Salvar .md</button>
-                <button class="btn-link" id="btnPrintPdf" data-tip="Abrir visualização limpa para salvar em PDF">PDF</button>
+                <div class="menu-anchor">
+                  <button type="button" class="btn btn-subtle btn-compact" id="btnMinutesExportMenu" data-tip="Copiar, salvar .md no SharePoint ou gerar PDF">Exportar ▾</button>
+                  <div class="dropdown hidden" id="minutesExportDropdown">
+                    <div class="dropdown-label">Exportar Ata Executiva</div>
+                    <button type="button" class="dropdown-item" id="btnPrintPdf">Imprimir / Salvar em PDF</button>
+                    <button type="button" class="dropdown-item" id="btnExportMinutes">Salvar .md (SharePoint / Pasta)</button>
+                    <button type="button" class="dropdown-item" id="btnCopyMinutes">Copiar texto Markdown</button>
+                  </div>
+                </div>
               </div>
               <span class="meta-subtle" id="lastUpdateText"></span>
             </div>
@@ -436,6 +593,7 @@
               </svg>
             </button>
           </form>
+        </div>
         </div>
       </section>
 
@@ -1218,6 +1376,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=21"></script>
+  <script src="/static/app.js?v=22"></script>
 </body>
 </html>
