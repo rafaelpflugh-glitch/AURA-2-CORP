@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=28" />
+  <link rel="stylesheet" href="/static/styles.css?v=29" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -235,6 +235,10 @@
             <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             <span>Gerar Ata</span>
           </button>
+          <button class="btn btn-subtle" id="btnOpenAuraMeet" data-tip="AURA Meet: conectar vários participantes na mesma sala (Speaker Lock 150ms) ou importar/exportar MeetingBundle">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>AURA Meet</span>
+          </button>
           </div>
 
           <div class="topbar-agenda-actions hidden" id="topbarAuraActions">
@@ -246,6 +250,7 @@
           </div>
 
           <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
+            <button class="btn btn-subtle" id="btnOpenA2aModal" data-tip="A2A Cego: encontra horários livres em comum com colegas sem revelar títulos da sua agenda">Agendar em grupo (A2A)</button>
             <button class="btn btn-primary" id="btnNewAgendaItem" data-tip="Agendar nova reunião, prazo ou lembrete">+ Novo compromisso</button>
           </div>
 
@@ -462,6 +467,7 @@
               </button>
               <button class="tab" data-left-tab="minutes" id="tabLeftMinutes" data-tip="Documento final da reunião para editar, salvar ou imprimir em PDF">Ata Final</button>
               <button class="tab" data-left-tab="deliverables" id="tabLeftDeliverables" data-tip="Gerar Fluxograma visual, Matriz RACI e Follow-up WhatsApp/E-mail">Entregáveis</button>
+              <button class="tab" data-left-tab="forme" id="tabLeftForMe" data-tip="Visão 100% privada só para você: suas tarefas, impactos e próximo passo (nunca compartilhada no MeetingBundle)">🔒 Para Mim</button>
             </div>
 
             <div class="pane-actions">
@@ -534,6 +540,15 @@
               <button class="btn btn-subtle" data-deliv="followup" id="btnGenFollowup" data-tip="Cria mensagem curta (WhatsApp) e formal (E-mail) prontas para enviar">Follow-up (WhatsApp / E-mail)</button>
             </div>
             <div class="scroll-area" id="deliverablesContent"></div>
+          </div>
+
+          <!-- Aba Privada: Para Mim (Fase 7 — nunca entra no MeetingBundle) -->
+          <div class="pane-content" id="viewForMe">
+            <div class="deliverable-bar" style="justify-content:space-between;align-items:center;">
+              <span class="meta-subtle">🔒 Visão privada local — nunca compartilhada com outros participantes</span>
+              <button class="btn btn-primary btn-compact" id="btnGenerateForMe">✦ Gerar / Atualizar Para Mim</button>
+            </div>
+            <div class="scroll-area" id="forMeContent"></div>
           </div>
         </div>
 
@@ -1388,8 +1403,111 @@
     </form>
   </div>
 
+  <!-- Modal AURA Meet (Fase 6 + 7: Sala Multiplayer Speaker Lock 150ms & MeetingBundle) -->
+  <div class="modal-backdrop hidden" id="auraMeetModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3>AURA Meet · Sala Compartilhada &amp; Bundle</h3>
+          <span class="meta-subtle">Múltiplos aparelhos na mesa com Speaker Lock (delta_db 150ms) + pacote MeetingBundle portátil</span>
+        </div>
+        <button class="icon-btn" id="btnCloseAuraMeet" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="cfg-group">
+          <div class="cfg-title">Sala Multiplayer desta Reunião</div>
+          <div id="meetInactiveBox" class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-primary" id="btnStartMeetRoom">Abrir Sala AURA Meet</button>
+            <span class="meta-subtle">Gera código e QR Code para colegas entrarem na mesma transcrição sem duplicar eco.</span>
+          </div>
+          <div id="meetActiveBox" class="hidden">
+            <div class="meet-room-banner">
+              <div>
+                <div class="meet-code-label">Código da Sala</div>
+                <div class="meet-code-val" id="meetRoomCode">---</div>
+                <div class="meta-subtle" id="meetLockStatus">Speaker Lock (150ms / +4 dB): aguardando fala…</div>
+              </div>
+              <div class="qr-frame meet-qr-sm" id="meetQrContainer"></div>
+            </div>
+            <div class="meet-peers-list" id="meetPeersList"></div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-subtle" id="btnRefreshMeetRoom">Atualizar sala</button>
+              <button type="button" class="btn btn-brand" id="btnCloseMeetRoom">Encerrar sala &amp; Gerar Bundle</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">MeetingBundle (.json) — Compartilhar ou Importar Reunião</div>
+          <p class="meta-subtle" style="margin:0 0 10px;">
+            Exporta Ata, Transcrição, Resoluções e Entregáveis sem incluir sua aba privada <strong>Para Mim</strong> nem suas chaves.
+          </p>
+          <div class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-subtle" id="btnExportBundle">⬇ Baixar MeetingBundle (.json)</button>
+            <label class="btn btn-subtle" for="bundleImportInput" style="cursor:pointer;">⬆ Importar MeetingBundle (.json)</label>
+            <input type="file" id="bundleImportInput" accept=".json" hidden />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal A2A Agendamento Cego Free/Busy (Fase 8) -->
+  <div class="modal-backdrop hidden" id="a2aModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3>Agendamento em Grupo (A2A · Free/Busy Cego)</h3>
+          <span class="meta-subtle">Cruza horários livres entre agendas AURA revelando apenas blocos ocupados — ZERO títulos ou detalhes</span>
+        </div>
+        <button class="icon-btn" id="btnCloseA2a" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="cfg-group">
+          <div class="cfg-title">1. Sua disponibilidade cega (sem títulos)</div>
+          <div class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-subtle" id="btnCopyMyFreeBusy">Copiar meu Free/Busy (próximos 5 dias)</button>
+            <span class="meta-subtle" id="a2aLocalPreview"></span>
+          </div>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">2. Cruzar com colega(s)</div>
+          <div class="grid-2">
+            <label class="field">
+              <span>Título da nova reunião</span>
+              <input type="text" id="a2aMeetTitle" placeholder="Ex.: Alinhamento Piloto Digital CPA" />
+            </label>
+            <label class="field">
+              <span>Duração desejada</span>
+              <select id="a2aDuration">
+                <option value="30">30 minutos</option>
+                <option value="45">45 minutos</option>
+                <option value="60" selected>60 minutos</option>
+                <option value="90">90 minutos</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Cole aqui o JSON Free/Busy de 1 ou mais colegas (opcional — vazio analisa sua própria agenda livre)</span>
+            <textarea id="a2aPeerJson" rows="3" placeholder='{"protocol":"aura-a2a-freebusy-v1","owner_label":"Colega","busy_blocks":[...]}'></textarea>
+          </label>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary" id="btnRunA2aNegotiate">✦ Encontrar horários em comum</button>
+          </div>
+        </div>
+
+        <div class="a2a-slots-grid" id="a2aSlotsResult"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=28"></script>
+  <script src="/static/app.js?v=29"></script>
 </body>
 </html>

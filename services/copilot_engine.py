@@ -900,3 +900,131 @@ async def list_available_models(cfg: AppConfig) -> list[str]:
         resp.raise_for_status()
         data = resp.json()
         return sorted(item.get("id", "") for item in data.get("data", []) if item.get("id"))
+
+
+FOR_ME_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary_for_me": {"type": "string"},
+        "my_actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string"},
+                    "deadline": {"type": "string"},
+                    "priority": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["task", "deadline", "priority", "reason"],
+            },
+        },
+        "decisions_affecting_me": {"type": "array", "items": {"type": "string"}},
+        "watchouts_for_me": {"type": "array", "items": {"type": "string"}},
+        "suggested_next_step": {"type": "string"},
+    },
+    "required": [
+        "summary_for_me",
+        "my_actions",
+        "decisions_affecting_me",
+        "watchouts_for_me",
+        "suggested_next_step",
+    ],
+}
+
+
+async def generate_private_for_me_briefing(
+    meeting: dict[str, Any],
+    cfg: AppConfig,
+    *,
+    user_name: str = "",
+    user_focus: str = "",
+) -> dict[str, Any]:
+    """
+    Fase 7 — Aba Privada 'Para Mim':
+    Gera um briefing 100% pessoal e confidencial sobre o que a reunião significa para o usuário,
+    suas tarefas, riscos e próximo passo (nunca incluído no MeetingBundle compartilhado).
+    """
+    prefs = load_preferences(cfg)
+    owner = (user_name or prefs.identity.user_name or "Você").strip()
+    transcript_text = format_transcript_text(meeting)
+    live = meeting.get("live_analysis") or {}
+    minutes_md = (meeting.get("final_minutes") or {}).get("markdown") or ""
+
+    if not transcript_text.strip() and not minutes_md.strip() and not live.get("summary"):
+        raise ValueError("Ainda não há falas ou ata nesta reunião para gerar sua visão privada.")
+
+    # Se não houver provedor IA disponível (ex.: offline), gera visão determinística útil sem falhar
+    def _deterministic_fallback() -> dict[str, Any]:
+        actions = live.get("action_items") or []
+        mine = []
+        low_owner = owner.lower()
+        for a in actions:
+            a_owner = str(a.get("owner") or "").lower()
+            if not low_owner or low_owner == "você" or low_owner in a_owner or not a_owner:
+                mine.append(
+                    {
+                        "task": str(a.get("task") or ""),
+                        "deadline": str(a.get("deadline") or "A definir"),
+                        "priority": str(a.get("priority") or "média"),
+                        "reason": f"Responsável: {a.get('owner') or owner}",
+                    }
+                )
+        resolutions = [
+            f"{r.get('title', '')} ({r.get('status', 'pendente')})"
+            for r in (live.get("resolutions") or [])
+            if r.get("title")
+        ]
+        risks = [str(x) for x in (live.get("risks_and_watchouts") or [])]
+        return {
+            "summary_for_me": live.get("summary") or f"Resumo privado preparado para {owner} a partir da reunião.",
+            "my_actions": mine[:6],
+            "decisions_affecting_me": resolutions[:5],
+            "watchouts_for_me": risks[:4],
+            "suggested_next_step": (
+                f"Priorize iniciar: {mine[0]['task']}" if mine else "Revise as decisões da ata e confirme responsáveis."
+            ),
+            "owner_name": owner,
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "provider_used": "local_summary",
+            "private": True,
+        }
+
+    try:
+        _check_local_only_policy(meeting, cfg)
+        shield = PrivacyShield(cfg.privacy_shield_enabled, get_merged_confidential_terms(cfg))
+        token_map: dict[str, str] = {}
+        safe_title, _ = shield.redact(meeting.get("title", ""), token_map)
+        safe_owner, _ = shield.redact(owner, token_map)
+        safe_focus, _ = shield.redact(user_focus.strip(), token_map)
+        source_body = minutes_md or transcript_text
+        safe_body, _ = shield.redact(source_body[:14000], token_map)
+
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+        prompt = f"""Prepare um BRIEFING PRIVADO ("Para Mim") exclusivamente para **{safe_owner}** com base na reunião "{safe_title}".
+{f"Foco pessoal solicitado: {safe_focus}" if safe_focus else ""}
+
+CONTEÚDO DA REUNIÃO:
+{safe_body}
+
+REGRAS:
+- Escreva diretamente para {safe_owner} ("você").
+- Destaque em `my_actions` as tarefas atribuídas a {safe_owner}, à sua área ou que dependem dele.
+- Em `decisions_affecting_me`, liste decisões que impactam o dia a dia dele.
+- Em `watchouts_for_me`, aponte riscos, dependências ou cobranças que ele precisa antecipar.
+- Em `suggested_next_step`, dê 1 ação prática para fazer ainda hoje."""
+
+        raw = await provider.generate_json(
+            prompt=prompt,
+            system_instruction=_build_system_instruction(cfg, meeting.get("lens")),
+            schema=FOR_ME_SCHEMA,
+            deep=False,
+        )
+        data = shield.unmask_value(raw, token_map)
+        data["owner_name"] = owner
+        data["generated_at"] = datetime.now().isoformat(timespec="seconds")
+        data["provider_used"] = provider.name
+        data["private"] = True
+        return data
+    except Exception:
+        return _deterministic_fallback()

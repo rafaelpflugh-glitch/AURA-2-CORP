@@ -72,14 +72,22 @@ from services.aura_home import (
 )
 from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
 from services.backup_service import export_safe_backup_zip, import_safe_backup_zip
+from services.a2a_protocol import export_blind_free_busy, negotiate_common_slots
 from services.copilot_engine import (
     MEETING_LENSES,
     analyze_live_meeting,
     ask_copilot,
     generate_deliverable,
     generate_final_minutes,
+    generate_private_for_me_briefing,
     list_available_models,
     test_provider_connection,
+)
+from services.mesh_rooms import (
+    build_meeting_bundle,
+    create_meet_room,
+    get_meet_room,
+    list_meet_rooms,
 )
 from services.doc_parser import extract_document_text
 from services.knowledge_base import (
@@ -2174,6 +2182,339 @@ async def api_clip_delete(clip_id: str) -> dict[str, Any]:
     if not delete_quick_clip(clip_id):
         raise HTTPException(status_code=404, detail="Item não encontrado.")
     return {"deleted": True, "id": clip_id}
+
+
+# ─── Fase 6: AURA Meet (Sala Multiplayer + Speaker Lock delta_db 150ms) ──────
+
+
+class MeetRoomCreateRequest(BaseModel):
+    meeting_id: str
+    host_name: str = ""
+
+
+class MeetRoomJoinRequest(BaseModel):
+    name: str
+    role: str = ""
+    device: str = "Celular"
+
+
+class MeetAudioLevelRequest(BaseModel):
+    peer_id: str
+    rms_db: float
+    now_ms: float | None = None
+
+
+class MeetSpeakRequest(BaseModel):
+    peer_id: str
+    text: str
+    offset_sec: float | None = None
+
+
+class ForMeRequest(BaseModel):
+    user_name: str = ""
+    focus: str = ""
+
+
+class A2ANegotiateRequest(BaseModel):
+    peer_bundles: list[dict[str, Any]] = []
+    duration_minutes: int = 60
+    days: int = 5
+    work_start: str = "09:00"
+    work_end: str = "18:00"
+    skip_weekends: bool = True
+
+
+class A2ABookRequest(BaseModel):
+    title: str
+    date: str
+    time: str
+    participants: str = ""
+    notes: str = ""
+    discreet: bool = False
+
+
+async def _broadcast_meet_event(room: Any, payload: dict[str, Any]) -> None:
+    dead = []
+    for ws in list(room.sockets):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        room.sockets.discard(ws)
+
+
+@app.post("/api/meet/rooms")
+async def api_create_meet_room(req: MeetRoomCreateRequest, request: Request) -> dict[str, Any]:
+    meeting = load_meeting(req.meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    prefs = load_preferences()
+    host = (req.host_name or prefs.identity.user_name or "Anfitrião").strip()
+    room, host_peer = create_meet_room(
+        meeting_id=meeting["id"],
+        title=meeting.get("title", "Reunião AURA Meet"),
+        host_name=host,
+    )
+    mob_info = await api_mobile_connect(request)
+    base_url = mob_info.get("base_url") or mob_info.get("url", "").split("/mobile")[0]
+    tok_part = mob_info.get("url", "").split("?t=")[-1] if "?t=" in mob_info.get("url", "") else ""
+    join_url = f"{base_url}/mobile?room={room.code}" + (f"&t={tok_part}" if tok_part else "")
+    qr_svg = ""
+    try:
+        qr_svg = make_qr_svg(join_url)
+    except Exception:
+        qr_svg = ""
+
+    return {
+        "room": room.to_public_dict(),
+        "host_peer": host_peer,
+        "join_url": join_url,
+        "qr_svg": qr_svg,
+    }
+
+
+@app.get("/api/meet/rooms")
+async def api_list_meet_rooms() -> dict[str, Any]:
+    return {"rooms": list_meet_rooms()}
+
+
+@app.get("/api/meet/rooms/{code}")
+async def api_get_meet_room(code: str) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    return {"room": room.to_public_dict(), "bundle": room.bundle}
+
+
+@app.post("/api/meet/rooms/{code}/join")
+async def api_join_meet_room(code: str, req: MeetRoomJoinRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada ou já encerrada.")
+    peer = room.add_participant(name=req.name, role=req.role, device=req.device, is_host=False)
+    state_dict = room.to_public_dict()
+    await _broadcast_meet_event(room, {"type": "participant_joined", "peer": peer, "room": state_dict})
+    return {"peer": peer, "room": state_dict}
+
+
+@app.post("/api/meet/rooms/{code}/audio-level")
+async def api_meet_audio_level(code: str, req: MeetAudioLevelRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    peer = room.participants.get(req.peer_id)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Participante não está nesta sala.")
+    peer["db_level"] = round(float(req.rms_db), 1)
+    peer["last_seen"] = datetime.now().isoformat(timespec="seconds")
+    lock = room.arbitrator.update_level(req.peer_id, req.rms_db, now_ms=req.now_ms)
+    holder_id = lock.get("holder_peer_id")
+    holder_name = (room.participants.get(holder_id) or {}).get("name") if holder_id else None
+    lock_payload = {**lock, "holder_name": holder_name}
+    await _broadcast_meet_event(room, {"type": "speaker_lock", "speaker_lock": lock_payload})
+    return {"speaker_lock": lock_payload, "has_lock": holder_id == req.peer_id}
+
+
+@app.post("/api/meet/rooms/{code}/speak")
+async def api_meet_speak(code: str, req: MeetSpeakRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    peer = room.participants.get(req.peer_id)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Participante não encontrado na sala.")
+    if not room.arbitrator.can_peer_speak(req.peer_id):
+        return {"accepted": False, "reason": "speaker_lock_held_by_other", "speaker_lock": room.arbitrator.status()}
+
+    meeting = load_meeting(room.meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião da sala não encontrada.")
+    seg = _append_segment(
+        meeting,
+        text=req.text,
+        speaker=peer["name"],
+        source="aura_meet",
+        channel="meet",
+        offset_sec=req.offset_sec,
+        confidence=1.0,
+        match_layer="aura_meet_lock",
+    )
+    await _broadcast_meet_event(room, {"type": "transcript_segment", "segment": seg})
+    return {"accepted": True, "segment": seg}
+
+
+@app.post("/api/meet/rooms/{code}/close")
+async def api_close_meet_room(code: str) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    room.active = False
+    meeting = load_meeting(room.meeting_id)
+    bundle = build_meeting_bundle(meeting, room_code=room.code) if meeting else None
+    room.bundle = bundle
+    await _broadcast_meet_event(room, {"type": "bundle_ready", "room": room.to_public_dict(), "bundle": bundle})
+    return {"closed": True, "room": room.to_public_dict(), "bundle": bundle}
+
+
+@app.websocket("/ws/meet/{code}")
+async def ws_meet_room(websocket: WebSocket, code: str) -> None:
+    room = get_meet_room(code)
+    if not room:
+        await websocket.close(code=4404, reason="Room not found")
+        return
+    await websocket.accept()
+    room.sockets.add(websocket)
+    try:
+        await websocket.send_json({"type": "room_state", "room": room.to_public_dict()})
+        while True:
+            msg = await websocket.receive_json()
+            kind = msg.get("type")
+            if kind == "audio_level" and msg.get("peer_id"):
+                pid = str(msg["peer_id"])
+                if pid in room.participants:
+                    db = float(msg.get("rms_db", -100.0))
+                    room.participants[pid]["db_level"] = round(db, 1)
+                    lock = room.arbitrator.update_level(pid, db)
+                    hid = lock.get("holder_peer_id")
+                    hname = (room.participants.get(hid) or {}).get("name") if hid else None
+                    await _broadcast_meet_event(room, {"type": "speaker_lock", "speaker_lock": {**lock, "holder_name": hname}})
+            elif kind == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        room.sockets.discard(websocket)
+
+
+# ─── Fase 7: Pacote MeetingBundle + Aba Privada "Para Mim" ───────────────────
+
+
+@app.get("/api/meetings/{meeting_id}/bundle")
+async def api_export_meeting_bundle(meeting_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    return build_meeting_bundle(meeting)
+
+
+@app.post("/api/meetings/import-bundle")
+async def api_import_meeting_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(bundle, dict) or not (bundle.get("title") or bundle.get("transcript") or bundle.get("final_minutes_markdown")):
+        raise HTTPException(status_code=400, detail="Pacote MeetingBundle inválido.")
+    meeting = create_meeting(
+        title=f"{bundle.get('title', 'Reunião Importada')} (Meet)",
+        mode="aura_meet",
+        participants=", ".join(bundle.get("participants") or []),
+        lens=bundle.get("lens") or "geral",
+    )
+    meeting["transcript"] = list(bundle.get("transcript") or [])
+    if bundle.get("summary") or bundle.get("resolutions") or bundle.get("action_items"):
+        meeting["live_analysis"] = {
+            "summary": bundle.get("summary") or "",
+            "resolutions": bundle.get("resolutions") or [],
+            "action_items": bundle.get("action_items") or [],
+            "topics": bundle.get("topics") or [],
+            "ideas": bundle.get("ideas") or [],
+            "updated_at": datetime.now().strftime("%H:%M:%S"),
+        }
+    if bundle.get("final_minutes_markdown"):
+        meeting["final_minutes"] = {
+            "markdown": bundle["final_minutes_markdown"],
+            "executive_summary": bundle.get("summary") or "",
+            "resolutions": bundle.get("resolutions") or [],
+            "action_items": bundle.get("action_items") or [],
+            "generated_at": bundle.get("exported_at") or datetime.now().isoformat(timespec="seconds"),
+        }
+    if isinstance(bundle.get("deliverables"), dict):
+        meeting["deliverables"] = bundle["deliverables"]
+    save_meeting(meeting)
+    return {"imported": True, "meeting": meeting}
+
+
+@app.post("/api/meetings/{meeting_id}/for-me")
+async def api_generate_for_me(meeting_id: str, req: ForMeRequest | None = None) -> dict[str, Any]:
+    """Gera e salva apenas localmente a visão privada 'Para Mim' (nunca incluída no MeetingBundle)."""
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    body = req or ForMeRequest()
+    try:
+        briefing = await generate_private_for_me_briefing(
+            meeting,
+            cfg,
+            user_name=body.user_name,
+            user_focus=body.focus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    meeting["private_for_me"] = briefing
+    save_meeting(meeting)
+    return briefing
+
+
+# ─── Fase 8: Protocolo A2A de Agendamento Cego (free_busy) ───────────────────
+
+
+@app.get("/api/a2a/free-busy")
+async def api_a2a_export_free_busy(
+    days: int = 5,
+    start_date: str | None = None,
+    work_start: str = "09:00",
+    work_end: str = "18:00",
+) -> dict[str, Any]:
+    """Exporta disponibilidade cega (somente blocos busy — ZERO títulos ou notas da Agenda)."""
+    prefs = load_preferences()
+    owner = (prefs.identity.user_name or "Minha AURA").strip()
+    return export_blind_free_busy(
+        list_agenda(),
+        owner_label=owner,
+        start_date=start_date,
+        days=days,
+        work_start=work_start,
+        work_end=work_end,
+    )
+
+
+@app.post("/api/a2a/negotiate")
+async def api_a2a_negotiate(req: A2ANegotiateRequest) -> dict[str, Any]:
+    """Cruza sua Agenda local cega com pacotes free_busy de colegas e sugere horários em comum."""
+    prefs = load_preferences()
+    owner = (prefs.identity.user_name or "Você").strip()
+    local_fb = export_blind_free_busy(
+        list_agenda(),
+        owner_label=owner,
+        days=req.days,
+        work_start=req.work_start,
+        work_end=req.work_end,
+    )
+    result = negotiate_common_slots(
+        local_fb,
+        req.peer_bundles,
+        duration_minutes=req.duration_minutes,
+        work_start=req.work_start,
+        work_end=req.work_end,
+        skip_weekends=req.skip_weekends,
+    )
+    return {**result, "local_free_busy": local_fb}
+
+
+@app.post("/api/a2a/book")
+async def api_a2a_book(req: A2ABookRequest) -> dict[str, Any]:
+    """Confirma e grava um horário negociado via A2A direto na Agenda local."""
+    item = create_agenda_item(
+        title=req.title.strip() or "Reunião AURA Meet",
+        date=req.date,
+        time=req.time,
+        kind="reuniao",
+        participants=req.participants.strip(),
+        notes=req.notes.strip() or "Agendado via A2A Free/Busy Cego",
+        discreet=req.discreet,
+    )
+    return {"booked": True, "item": item}
 
 
 # ─── Inicialização Dual (HTTP PC + HTTPS Celular LAN) ────────────────────────

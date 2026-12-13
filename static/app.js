@@ -860,6 +860,7 @@ function renderCurrentMeeting() {
   renderChat(m.chat_history || []);
   renderMinutes(m.final_minutes);
   renderDeliverables(m.deliverables || {});
+  renderForMe(m.private_for_me || null);
   updateMeetingStage();
 }
 
@@ -1290,12 +1291,314 @@ function switchLeftTab(tab) {
     transcript: ["tabLeftTranscript", "viewTranscript"],
     minutes: ["tabLeftMinutes", "viewMinutes"],
     deliverables: ["tabLeftDeliverables", "viewDeliverables"],
+    forme: ["tabLeftForMe", "viewForMe"],
   };
   for (const [k, [btnId, viewId]] of Object.entries(map)) {
-    $(btnId).classList.toggle("active", k === tab);
-    $(viewId).classList.toggle("active", k === tab);
+    $(btnId)?.classList.toggle("active", k === tab);
+    $(viewId)?.classList.toggle("active", k === tab);
   }
   updateMinutesToolbar();
+}
+
+// ─── Fases 6–8: Aba Privada "Para Mim", AURA Meet & A2A Free/Busy ────────────
+
+function renderForMe(briefing) {
+  const host = $("forMeContent");
+  if (!host) return;
+  if (!briefing) {
+    host.innerHTML = `
+      <div class="empty">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <div class="empty-title">Sua visão privada da reunião</div>
+        A AURA filtra apenas o que interessa para você: <strong>suas ações, decisões que te afetam, riscos e o próximo passo de hoje</strong> — salvo só no seu PC, nunca compartilhado no MeetingBundle.
+        <br /><br />
+        <button type="button" class="btn btn-primary" id="btnInlineGenForMe">✦ Gerar minha visão privada</button>
+      </div>`;
+    $("btnInlineGenForMe")?.addEventListener("click", runGenerateForMe);
+    return;
+  }
+
+  let html = `<div class="doc-section"><div class="summary-lead">${escapeHtml(briefing.summary_for_me || "")}</div></div>`;
+  if (briefing.suggested_next_step) {
+    html += `
+      <div class="doc-section">
+        <div class="doc-label">Próximo passo sugerido hoje</div>
+        <div class="clean-item accent-ok">
+          <div class="clean-item-title">${escapeHtml(briefing.suggested_next_step)}</div>
+        </div>
+      </div>`;
+  }
+  if (briefing.my_actions?.length) {
+    html += `<div class="doc-section"><div class="doc-label">Minhas ações &amp; prazos (${escapeHtml(briefing.owner_name || "Você")})</div>`;
+    briefing.my_actions.forEach((act, idx) => {
+      const prio = (act.priority || "média").toLowerCase();
+      const acc = prio === "alta" ? "accent-danger" : prio === "baixa" ? "accent-brand" : "accent-warn";
+      html += `
+        <div class="clean-item ${acc}">
+          <div class="clean-item-head">
+            <span class="clean-item-title">${escapeHtml(act.task)}</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="pill pill-btn" data-fm-agenda="${idx}">+ Agenda</button>
+              <span class="pill ${prio === "alta" ? "pill-warn" : ""}">${escapeHtml(act.priority || "média")}</span>
+            </div>
+          </div>
+          <div class="clean-item-desc">${escapeHtml(act.deadline || "A definir")}${act.reason ? ` · ${escapeHtml(act.reason)}` : ""}</div>
+        </div>`;
+    });
+    html += `</div>`;
+  }
+  if (briefing.decisions_affecting_me?.length) {
+    html += `<div class="doc-section"><div class="doc-label">Decisões que impactam seu trabalho</div><ul class="simple-list list-accent">`;
+    for (const d of briefing.decisions_affecting_me) html += `<li>${escapeHtml(d)}</li>`;
+    html += `</ul></div>`;
+  }
+  if (briefing.watchouts_for_me?.length) {
+    html += `<div class="doc-section"><div class="doc-label">Pontos de atenção para você</div><ul class="simple-list list-warn">`;
+    for (const w of briefing.watchouts_for_me) html += `<li>${escapeHtml(w)}</li>`;
+    html += `</ul></div>`;
+  }
+  host.innerHTML = html;
+
+  host.querySelectorAll("[data-fm-agenda]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = (briefing.my_actions || [])[Number(btn.dataset.fmAgenda)];
+      if (!act) return;
+      openAgendaModal({
+        title: act.task,
+        kind: "prazo",
+        participants: briefing.owner_name || "",
+        notes: `Para Mim · ${state.currentMeeting?.title || "Reunião"}${act.deadline ? ` · Prazo: ${act.deadline}` : ""}`,
+        meeting_id: state.currentMeeting?.id || null,
+      });
+    });
+  });
+}
+
+async function runGenerateForMe() {
+  if (!state.currentMeeting) return;
+  const btn = $("btnGenerateForMe");
+  if (btn) btn.disabled = true;
+  setStatus("Gerando Para Mim…", "busy");
+  try {
+    const res = await api(`/api/meetings/${state.currentMeeting.id}/for-me`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    state.currentMeeting.private_for_me = res;
+    renderForMe(res);
+    switchLeftTab("forme");
+    setStatus("Pronto", "idle");
+    toast("Visão privada 'Para Mim' atualizada!", "success");
+  } catch (err) {
+    setStatus("Erro", "error");
+    toast(err.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+const auraMeet = { room: null, ws: null };
+
+function renderMeetRoomState(room, qrSvg = "") {
+  auraMeet.room = room;
+  const active = Boolean(room && room.active);
+  $("meetInactiveBox")?.classList.toggle("hidden", active);
+  $("meetActiveBox")?.classList.toggle("hidden", !active);
+  if (!active) return;
+
+  if ($("meetRoomCode")) $("meetRoomCode").textContent = room.code;
+  if (qrSvg && $("meetQrContainer")) $("meetQrContainer").innerHTML = qrSvg;
+
+  const lock = room.speaker_lock || {};
+  if ($("meetLockStatus")) {
+    $("meetLockStatus").textContent = lock.holder_name
+      ? `Speaker Lock ativo: ${lock.holder_name} (${lock.holder_db} dB · janela ${lock.window_ms}ms)`
+      : `Speaker Lock (150ms / +${lock.delta_db || 4} dB): aguardando voz na sala…`;
+  }
+
+  const list = $("meetPeersList");
+  if (list) {
+    list.innerHTML = (room.participants || [])
+      .map((p) => {
+        const isHolder = lock.holder_peer_id && lock.holder_peer_id === p.peer_id;
+        return `
+        <div class="meet-peer-row ${isHolder ? "has-lock" : ""}">
+          <span><strong>${escapeHtml(p.name)}</strong>${p.is_host ? " (Anfitrião)" : ""}${p.role ? ` · ${escapeHtml(p.role)}` : ""}</span>
+          <span class="meta-subtle">${escapeHtml(p.device || "PC")}${isHolder ? " · 🎙 Falando" : ""}</span>
+        </div>`;
+      })
+      .join("");
+  }
+}
+
+function connectMeetWs(code) {
+  if (auraMeet.ws) { try { auraMeet.ws.close(); } catch (_) {} auraMeet.ws = null; }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/meet/${encodeURIComponent(code)}`);
+  auraMeet.ws = ws;
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.room) renderMeetRoomState(msg.room);
+      if (msg.type === "speaker_lock" && auraMeet.room) {
+        auraMeet.room.speaker_lock = msg.speaker_lock;
+        renderMeetRoomState(auraMeet.room);
+      } else if (msg.type === "transcript_segment" && msg.segment && state.currentMeeting) {
+        state.currentMeeting.transcript.push(msg.segment);
+        renderTranscript(state.currentMeeting.transcript);
+        updateMeetingStage();
+      }
+    } catch (_) {}
+  };
+}
+
+async function openAuraMeetModal() {
+  if (!state.currentMeeting) return;
+  $("auraMeetModal")?.classList.remove("hidden");
+  try {
+    const res = await api("/api/meet/rooms");
+    const found = (res.rooms || []).find((r) => r.meeting_id === state.currentMeeting.id);
+    if (found) {
+      renderMeetRoomState(found);
+      connectMeetWs(found.code);
+    } else {
+      renderMeetRoomState(null);
+    }
+  } catch (_) {}
+}
+
+async function startMeetRoom() {
+  if (!state.currentMeeting) return;
+  try {
+    const res = await api("/api/meet/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ meeting_id: state.currentMeeting.id }),
+    });
+    renderMeetRoomState(res.room, res.qr_svg || "");
+    connectMeetWs(res.room.code);
+    toast(`Sala AURA Meet aberta: ${res.room.code}`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function downloadCurrentMeetingBundle() {
+  if (!state.currentMeeting) return;
+  try {
+    const bundle = await api(`/api/meetings/${state.currentMeeting.id}/bundle`);
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aura_bundle_${state.currentMeeting.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast("MeetingBundle (.json) baixado (sem dados privados).", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function importMeetingBundleFile(file) {
+  if (!file) return;
+  try {
+    const txt = await file.text();
+    const parsed = JSON.parse(txt);
+    const res = await api("/api/meetings/import-bundle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(parsed),
+    });
+    $("auraMeetModal")?.classList.add("hidden");
+    await refreshMeetingsList();
+    await selectMeeting(res.meeting.id);
+    switchLeftTab("forme");
+    toast("MeetingBundle importado! Gere sua visão privada em 'Para Mim'.", "success");
+  } catch (err) {
+    toast(err.message || "Arquivo MeetingBundle inválido.", "error");
+  }
+}
+
+async function openA2aModal() {
+  $("a2aModal")?.classList.remove("hidden");
+  $("a2aSlotsResult").innerHTML = "";
+  try {
+    const fb = await api("/api/a2a/free-busy?days=5");
+    $("a2aLocalPreview").textContent = `${fb.busy_blocks.length} bloco(s) ocupado(s) nos próximos 5 dias (0 títulos expostos).`;
+  } catch (_) {}
+}
+
+async function copyMyFreeBusy() {
+  try {
+    const fb = await api("/api/a2a/free-busy?days=5");
+    await navigator.clipboard.writeText(JSON.stringify(fb));
+    $("a2aLocalPreview").textContent = `Copiado! ${fb.busy_blocks.length} bloco(s) anônimo(s) (hash ${fb.integrity_hash}).`;
+    toast("Seu Free/Busy cego foi copiado (nenhum título de compromisso incluído).", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function runA2aNegotiate() {
+  const raw = ($("a2aPeerJson")?.value || "").trim();
+  const duration = parseInt($("a2aDuration")?.value || "60", 10) || 60;
+  let peers = [];
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      peers = Array.isArray(parsed) ? parsed : [parsed];
+    } catch (_) {
+      toast("JSON Free/Busy do colega inválido. Cole exatamente o pacote copiado da AURA dele.", "error");
+      return;
+    }
+  }
+  try {
+    const res = await api("/api/a2a/negotiate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ peer_bundles: peers, duration_minutes: duration, days: 5 }),
+    });
+    const host = $("a2aSlotsResult");
+    const slots = res.common_slots || [];
+    if (!slots.length) {
+      host.innerHTML = `<div class="meta-subtle">Nenhum horário livre em comum encontrado nos próximos 5 dias úteis.</div>`;
+      return;
+    }
+    const parts = (res.participants || []).join(", ");
+    host.innerHTML = slots
+      .map(
+        (s, idx) => `
+        <div class="a2a-slot-card">
+          <div>
+            <div class="a2a-slot-day">${escapeHtml(s.weekday)} · ${escapeHtml(s.date_br)}</div>
+            <div class="a2a-slot-time">${escapeHtml(s.start)} – ${escapeHtml(s.end)} (${s.duration_minutes} min)</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-compact" data-book-slot="${idx}">+ Agendar</button>
+        </div>`
+      )
+      .join("");
+    host.querySelectorAll("[data-book-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const slot = slots[Number(btn.dataset.bookSlot)];
+        if (!slot) return;
+        const title = ($("a2aMeetTitle")?.value || "").trim() || "Reunião AURA Meet";
+        await api("/api/a2a/book", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, date: slot.date, time: slot.start, participants: parts }),
+        });
+        $("a2aModal")?.classList.add("hidden");
+        await refreshAgenda();
+        toast(`Agendado: ${title} em ${slot.date_br} às ${slot.start}!`, "success");
+      });
+    });
+  } catch (err) {
+    toast(err.message, "error");
+  }
 }
 
 async function renderDeliverables(deliverables) {
@@ -5107,6 +5410,44 @@ function bindEvents() {
   $("tabLeftTranscript").addEventListener("click", () => switchLeftTab("transcript"));
   $("tabLeftMinutes").addEventListener("click", () => switchLeftTab("minutes"));
   $("tabLeftDeliverables").addEventListener("click", () => switchLeftTab("deliverables"));
+  $("tabLeftForMe")?.addEventListener("click", () => switchLeftTab("forme"));
+  $("btnGenerateForMe")?.addEventListener("click", runGenerateForMe);
+
+  // Fases 6–8: AURA Meet & A2A Free/Busy Cego
+  $("btnOpenAuraMeet")?.addEventListener("click", openAuraMeetModal);
+  $("btnCloseAuraMeet")?.addEventListener("click", () => $("auraMeetModal")?.classList.add("hidden"));
+  $("btnStartMeetRoom")?.addEventListener("click", startMeetRoom);
+  $("btnRefreshMeetRoom")?.addEventListener("click", async () => {
+    if (!auraMeet.room?.code) return;
+    const res = await api(`/api/meet/rooms/${encodeURIComponent(auraMeet.room.code)}`);
+    renderMeetRoomState(res.room);
+  });
+  $("btnCloseMeetRoom")?.addEventListener("click", async () => {
+    if (!auraMeet.room?.code) return;
+    const res = await api(`/api/meet/rooms/${encodeURIComponent(auraMeet.room.code)}/close`, { method: "POST" });
+    renderMeetRoomState(null);
+    if (res.bundle) {
+      const blob = new Blob([JSON.stringify(res.bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `aura_meet_${res.room.code}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    toast("Sala AURA Meet encerrada e MeetingBundle gerado!", "success");
+  });
+  $("btnExportBundle")?.addEventListener("click", downloadCurrentMeetingBundle);
+  $("bundleImportInput")?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (f) importMeetingBundleFile(f);
+  });
+
+  $("btnOpenA2aModal")?.addEventListener("click", openA2aModal);
+  $("btnCloseA2a")?.addEventListener("click", () => $("a2aModal")?.classList.add("hidden"));
+  $("btnCopyMyFreeBusy")?.addEventListener("click", copyMyFreeBusy);
+  $("btnRunA2aNegotiate")?.addEventListener("click", runA2aNegotiate);
 
   $("docAttachInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
