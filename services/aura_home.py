@@ -12,6 +12,7 @@ from config import DATA_DIR, AppConfig, ensure_dirs
 from providers import get_provider
 from services.copilot_engine import generate_deliverable, generate_final_minutes
 from services.knowledge_base import ask_knowledge_base, list_knowledge_docs
+from services.preferences import get_merged_confidential_terms
 from services.privacy_shield import PrivacyShield
 from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip, scan_sharepoint
@@ -215,7 +216,7 @@ async def interact_with_aura(
 
     shield = PrivacyShield(
         enabled=cfg.privacy_shield_enabled,
-        custom_terms=cfg.custom_confidential_terms,
+        custom_terms=get_merged_confidential_terms(cfg),
     )
     token_map: dict[str, str] = {}
     safe_user, _ = shield.redact(cleaned, token_map)

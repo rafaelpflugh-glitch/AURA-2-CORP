@@ -21,7 +21,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import ensure_dirs, load_config, mask_secret, save_config
+from providers import get_provider, test_single_provider
 from providers.gemini_provider import GeminiProvider
+from services.preferences import (
+    AI_PRESETS,
+    apply_preset_to_preferences,
+    get_lens_map,
+    load_preferences,
+    mask_preferences_for_api,
+    reset_preferences,
+    save_preferences,
+    update_preferences_from_dict,
+)
 from services.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -459,7 +470,11 @@ async def health(request: Request) -> dict[str, Any]:
 
 @app.get("/api/lenses")
 async def api_lenses() -> list[dict[str, str]]:
-    return [{"id": k, "label": v["label"]} for k, v in MEETING_LENSES.items()]
+    lens_map = get_lens_map()
+    return [
+        {"id": k, "label": v["label"], "description": v.get("description", "")}
+        for k, v in lens_map.items()
+    ]
 
 
 @app.get("/api/network/mobile")
@@ -575,6 +590,53 @@ async def api_test_provider() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Falha ao conectar: {exc}") from exc
+
+
+@app.post("/api/providers/test/{provider_id}")
+async def api_test_single_provider(provider_id: str) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await test_single_provider(provider_id, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao testar {provider_id}: {exc}") from exc
+
+
+@app.get("/api/preferences")
+async def api_get_preferences() -> dict[str, Any]:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    return mask_preferences_for_api(prefs)
+
+
+@app.put("/api/preferences")
+async def api_put_preferences(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        updated = update_preferences_from_dict(payload)
+        return mask_preferences_for_api(updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Preferências inválidas: {exc}") from exc
+
+
+@app.post("/api/preferences/reset")
+async def api_reset_preferences(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    section = str((payload or {}).get("section") or "all").strip().lower()
+    updated = reset_preferences(section=section)
+    return mask_preferences_for_api(updated)
+
+
+@app.post("/api/preferences/apply-preset")
+async def api_apply_preset(payload: dict[str, Any]) -> dict[str, Any]:
+    preset_id = str((payload or {}).get("preset") or "").strip()
+    if preset_id not in AI_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Preset inválido: {preset_id}")
+    prefs = load_preferences()
+    prefs = apply_preset_to_preferences(prefs, preset_id)
+    save_preferences(prefs)
+    return mask_preferences_for_api(prefs)
 
 
 @app.get("/api/providers/models")
@@ -718,7 +780,7 @@ async def api_update_meeting(meeting_id: str, req: UpdateMeetingRequest) -> dict
         meeting["mode"] = req.mode
     if req.participants is not None:
         meeting["participants"] = req.participants.strip()
-    if req.lens is not None and req.lens in MEETING_LENSES:
+    if req.lens is not None and (req.lens in get_lens_map() or req.lens in MEETING_LENSES):
         meeting["lens"] = req.lens
     if req.local_only is not None:
         meeting["local_only"] = bool(req.local_only)
@@ -820,24 +882,13 @@ async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dic
         raise HTTPException(status_code=400, detail="Reunião marcada como '100% Local': envio de áudio à nuvem bloqueado.")
 
     cfg = load_config()
-    if not cfg.gemini_api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="Configure uma Gemini API Key em Configurações para transcrever arquivos de áudio.",
-        )
-
     suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
     content = await file.read()
     saved_path = save_meeting_audio(meeting, content, ext=suffix)
 
     try:
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
-        raw_text = await gemini.transcribe_audio_file(
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+        raw_text = await provider.transcribe_audio_file(
             str(saved_path), mime_type=file.content_type or "audio/mpeg"
         )
     except Exception as exc:
@@ -1103,20 +1154,13 @@ async def api_reprocess_meeting(meeting_id: str, req: ReprocessRequest) -> dict[
         audio_bytes = read_meeting_audio_bytes(meeting)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Nenhum áudio gravado salvo para esta reunião.")
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para retranscrever o áudio.")
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
         suffix = Path(meeting.get("audio_file") or "audio.webm").suffix or ".webm"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(audio_bytes)
             tmp_path = tmp.name
         try:
-            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type="audio/webm")
+            raw_text = await provider.transcribe_audio_file(tmp_path, mime_type="audio/webm")
         finally:
             try:
                 os.unlink(tmp_path)
@@ -1327,23 +1371,16 @@ async def api_aura_upload(
 
     # 2. Áudio -> cria reunião no cofre ativo e transcreve automaticamente
     if ext in AUDIO_EXTS:
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para transcrever áudios.")
         meeting = create_meeting(title=Path(filename).stem.replace("_", " "), vault_id=vault_id)
         saved_audio = save_meeting_audio(meeting, content, ext=ext)
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
         # Se cofre criptografado, descriptografa temporariamente para enviar ao transcriber
         raw_audio_bytes = read_meeting_audio_bytes(meeting) or content
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp.write(raw_audio_bytes)
             tmp_path = tmp.name
         try:
-            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type=f"audio/{ext.lstrip('.') or 'webm'}")
+            raw_text = await provider.transcribe_audio_file(tmp_path, mime_type=f"audio/{ext.lstrip('.') or 'webm'}")
         finally:
             try:
                 os.unlink(tmp_path)
@@ -1675,17 +1712,10 @@ async def api_sharepoint_import(req: SharePointImportRequest) -> dict[str, Any]:
     from services.sharepoint_hub import AUDIO_EXTS, DOC_EXTS
 
     if ext in AUDIO_EXTS:
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure sua Gemini API Key para transcrever áudios.")
         content = file_path.read_bytes()
         saved_audio = save_meeting_audio(meeting, content, ext=ext)
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
-        raw_text = await gemini.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+        raw_text = await provider.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
         added = [
             _append_segment(meeting, text=text, speaker=speaker, source="sharepoint")
             for speaker, text in _parse_transcript_lines(raw_text)

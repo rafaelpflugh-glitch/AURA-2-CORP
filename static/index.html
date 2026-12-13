@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -97,13 +97,13 @@
           </svg>
           <span>Celular (QR Code)</span>
         </button>
-        <button class="sidebar-action" id="btnOpenSettings" data-tip="Trocar provedor de IA (Gemini, Claude, Local), LGPD e pasta de atas">
+        <button class="sidebar-action" id="btnOpenSettings" data-tip="Minha AURA — Presets de IA, chaves de API, lentes, glossário, voz e LGPD">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
-          <span>Configurações</span>
-          <span class="provider-dot" id="providerLabel">Gemini</span>
+          <span>Minha AURA</span>
+          <span class="provider-dot" id="providerLabel">Grátis</span>
         </button>
         <button class="sidebar-action hidden" id="btnLogout" data-tip="Encerrar sessão protegida neste dispositivo">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -532,11 +532,14 @@
     </main>
   </div>
 
-  <!-- Modal de Configurações -->
+  <!-- Modal Minha AURA (Preferências & Motor de IA em 4 Slots) -->
   <div class="modal-backdrop hidden" id="settingsModal">
-    <div class="modal">
+    <div class="modal modal-lg">
       <div class="modal-head">
-        <h3>Configurações</h3>
+        <div>
+          <h3>Minha AURA · Preferências</h3>
+          <span class="meta-subtle">Motor em 4 slots independentes (Escuta, Rápido, Pesado, Voz), lentes, glossário e privacidade</span>
+        </div>
         <button class="icon-btn" id="btnCloseSettings" title="Fechar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -545,142 +548,320 @@
         </button>
       </div>
 
+      <!-- Abas internas simples -->
+      <div class="pref-tabs" id="prefTabs">
+        <button type="button" class="pref-tab active" data-pref-tab="ai">IA &amp; Chaves</button>
+        <button type="button" class="pref-tab" data-pref-tab="assistant">Assistente &amp; Lentes</button>
+        <button type="button" class="pref-tab" data-pref-tab="privacy">Glossário &amp; Privacidade</button>
+        <button type="button" class="pref-tab" data-pref-tab="voice">Voz &amp; Escuta</button>
+      </div>
+
       <div class="modal-body">
-        <div class="cfg-group">
-          <div class="cfg-title">Inteligência Artificial</div>
-          <label class="field">
-            <span>Provedor ativo</span>
-            <select id="cfgProvider">
-              <option value="gemini">Google Gemini</option>
-              <option value="claude">Anthropic Claude</option>
-              <option value="openai_compat">OpenAI / Ollama local</option>
-            </select>
-          </label>
+        <!-- ABA 1: IA & Chaves -->
+        <div class="pref-pane" id="prefPaneAi">
+          <div class="cfg-group">
+            <div class="cfg-title">Presets de IA (1 clique)</div>
+            <div class="preset-grid" id="prefPresetGrid"></div>
+            <div class="pref-free-notice hidden" id="prefFreeNotice"></div>
+          </div>
 
-          <div class="cfg-panel" id="panelGemini">
-            <label class="field">
-              <span>Gemini API Key <small id="geminiKeyStatus"></small> · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">obter chave</a></span>
-              <input type="password" id="cfgGeminiKey" placeholder="Cole sua chave AIza… (vazio mantém a atual)" />
-            </label>
-            <div class="grid-2">
-              <label class="field">
-                <span>Modelo ao vivo</span>
-                <input type="text" id="cfgGeminiLiveModel" list="availableModelsList" />
-              </label>
-              <label class="field">
-                <span>Modelo ata final</span>
-                <input type="text" id="cfgGeminiDeepModel" list="availableModelsList" />
-              </label>
+          <div class="cfg-group">
+            <div class="cfg-title">Chaves de API (salvas apenas localmente em data/)</div>
+            <div class="key-grid">
+              <div class="key-row">
+                <label class="field">
+                  <span>Groq API Key <small id="keyStatus_groq"></small> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">grátis</a></span>
+                  <input type="password" id="prefKeyGroq" placeholder="gsk_… (Whisper + Llama rápidos grátis)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="groq">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Google Gemini API Key <small id="keyStatus_gemini"></small> · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">AI Studio</a></span>
+                  <input type="password" id="prefKeyGemini" placeholder="AIza… (Hydrogen grátis ou Neon pago)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="gemini">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Anthropic Claude API Key <small id="keyStatus_claude"></small> · <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console</a></span>
+                  <input type="password" id="prefKeyClaude" placeholder="sk-ant-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="claude">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>OpenAI API Key <small id="keyStatus_openai"></small></span>
+                  <input type="password" id="prefKeyOpenAI" placeholder="sk-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="openai">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>OpenRouter API Key <small id="keyStatus_openrouter"></small> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">modelos :free / pagos</a></span>
+                  <input type="password" id="prefKeyOpenRouter" placeholder="sk-or-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="openrouter">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Deepgram API Key <small id="keyStatus_deepgram"></small></span>
+                  <input type="password" id="prefKeyDeepgram" placeholder="Opcional (STT com diarização)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="deepgram">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>ElevenLabs API Key <small id="keyStatus_elevenlabs"></small></span>
+                  <input type="password" id="prefKeyElevenLabs" placeholder="Opcional (Voz neural de estúdio)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="elevenlabs">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Ollama Local (URL / Modelo) <small id="keyStatus_ollama"></small></span>
+                  <div class="grid-2">
+                    <input type="text" id="prefOllamaUrl" placeholder="http://localhost:11434/v1" />
+                    <input type="text" id="prefOllamaModel" placeholder="qwen2.5:14b" />
+                  </div>
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="ollama">Testar</button>
+              </div>
+            </div>
+            <div class="inline-actions" style="margin-top:8px;">
+              <button type="button" class="btn btn-subtle" id="btnTestConnection">Testar roteador ativo</button>
+              <button type="button" class="btn btn-subtle" id="btnFetchModels">Listar modelos Gemini</button>
+              <span class="meta-subtle" id="testConnStatus"></span>
             </div>
           </div>
 
-          <div class="cfg-panel hidden" id="panelClaude">
-            <label class="field">
-              <span>Claude API Key <small id="claudeKeyStatus"></small> · <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">obter chave</a></span>
-              <input type="password" id="cfgClaudeKey" placeholder="sk-ant-… (vazio mantém a atual)" />
-            </label>
-            <label class="field">
-              <span>Modelo Claude</span>
-              <input type="text" id="cfgClaudeModel" list="availableModelsList" />
-            </label>
-          </div>
+          <!-- Configuração Avançada (4 Slots) recolhível -->
+          <details class="cfg-usage-details" id="prefAdvancedSlots">
+            <summary>Configuração Avançada — 4 Slots Independentes (STT · Fast · Deep · TTS)</summary>
+            <div class="cfg-usage-body">
+              <div class="grid-2">
+                <label class="field">
+                  <span>1. Escuta / Transcrição (stt_provider)</span>
+                  <select id="prefSlotStt">
+                    <option value="groq_whisper">Groq Whisper (Grátis · Rápido)</option>
+                    <option value="gemini_live">Gemini Transcribe / Live</option>
+                    <option value="openai_whisper">OpenAI Whisper (Pago)</option>
+                    <option value="deepgram">Deepgram (Pago · Diarização)</option>
+                    <option value="local_whisper">Whisper Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo STT</span>
+                  <input type="text" id="prefSlotSttModel" placeholder="whisper-large-v3-turbo" />
+                </label>
+              </div>
 
-          <div class="cfg-panel hidden" id="panelOpenAI">
-            <div class="grid-2">
-              <label class="field">
-                <span>Base URL</span>
-                <input type="text" id="cfgOpenAIBaseUrl" />
-              </label>
-              <label class="field">
-                <span>Modelo</span>
-                <input type="text" id="cfgOpenAIModel" list="availableModelsList" />
-              </label>
+              <div class="grid-2">
+                <label class="field">
+                  <span>2. Cérebro Rápido — Agenda &amp; Alt+A (fast_llm)</span>
+                  <select id="prefSlotFast">
+                    <option value="groq">Groq (Grátis · Instantâneo)</option>
+                    <option value="gemini_flash_lite">Gemini 3.5 Flash-Lite</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="claude">Anthropic Claude</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="ollama">Ollama Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo Rápido</span>
+                  <input type="text" id="prefSlotFastModel" list="availableModelsList" placeholder="llama-3.3-70b-versatile" />
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>3. Cérebro Pesado — Atas, Mermaid &amp; RACI (deep_llm)</span>
+                  <select id="prefSlotDeep">
+                    <option value="gemini_hydrogen">Gemini 4 Hydrogen (Grátis · 1M ctx)</option>
+                    <option value="gemini_neon_high">Gemini 4 Neon · Raciocínio Alto (Pago)</option>
+                    <option value="claude">Anthropic Claude (Sonnet/Opus)</option>
+                    <option value="openai">OpenAI (GPT)</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="ollama">Ollama Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo Pesado</span>
+                  <input type="text" id="prefSlotDeepModel" list="availableModelsList" placeholder="gemini-4-hydrogen" />
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>Nível de raciocínio (Deep LLM)</span>
+                  <select id="prefSlotDeepReasoning">
+                    <option value="low">Baixo (mais rápido)</option>
+                    <option value="medium">Médio (equilibrado)</option>
+                    <option value="high">Alto (máxima profundidade — Neon/Atas)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>4. Motor de Voz (tts_provider)</span>
+                  <select id="prefSlotTts">
+                    <option value="edge_tts">Edge TTS (Grátis · Neural PT-BR)</option>
+                    <option value="local_tts">TTS Local (Offline)</option>
+                    <option value="openai_tts">OpenAI TTS (Pago)</option>
+                    <option value="elevenlabs">ElevenLabs (Pago)</option>
+                  </select>
+                </label>
+              </div>
             </div>
-            <label class="field">
-              <span>API Key (para Ollama deixe "ollama")</span>
-              <input type="text" id="cfgOpenAIKey" />
-            </label>
-          </div>
-
+          </details>
           <datalist id="availableModelsList"></datalist>
-
-          <div class="inline-actions">
-            <button type="button" class="btn btn-subtle" id="btnTestConnection">Testar conexão</button>
-            <button type="button" class="btn btn-subtle" id="btnFetchModels">Listar modelos da conta</button>
-            <span class="meta-subtle" id="testConnStatus"></span>
-          </div>
         </div>
 
-        <div class="cfg-group">
-          <div class="cfg-title">Privacidade & LGPD</div>
-          <label class="checkbox-row">
-            <input type="checkbox" id="cfgPrivacyShield" />
-            <span>Escudo de Privacidade (mascara CPF, CNPJ, e-mails, telefones e cartões antes de enviar à IA e restaura localmente)</span>
-          </label>
-          <label class="field">
-            <span>Termos confidenciais adicionais (separados por vírgula)</span>
-            <input type="text" id="cfgCustomTerms" placeholder="Ex.: Sicredi, Contrato 2026, Projeto Alfa" />
-          </label>
-        </div>
-
-        <div class="cfg-group">
-          <div class="cfg-title">Escuta & Exportação</div>
-          <div class="grid-2">
-            <label class="field">
-              <span>Transcrição ao vivo</span>
-              <select id="cfgTranscribeMode">
-                <option value="gemini_live">Gemini Live Transcribe (alta precisão)</option>
-                <option value="browser">Navegador Chrome/Edge (gratuito)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Auto-analisar (segundos · 0 desliga)</span>
-              <input type="number" id="cfgAutoInterval" min="0" max="600" />
-            </label>
-          </div>
-          <label class="field">
-            <span>Participantes desta reunião (opcional)</span>
-            <input type="text" id="cfgParticipants" placeholder="Ex.: Diretoria, TI, Comercial" />
-          </label>
-          <label class="field">
-            <span>Pasta para exportar atas (.md)</span>
-            <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
-          </label>
-        </div>
-
-        <div class="cfg-group">
-          <div class="cfg-title">Contexto da Empresa</div>
-          <label class="field">
-            <span>Informações usadas pelo copiloto</span>
-            <textarea id="cfgCompanyContext" rows="5"></textarea>
-          </label>
-        </div>
-
-        <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API + Backup -->
-        <details class="cfg-usage-details" id="cfgUsageDetails">
-          <summary>Consumo &amp; Gastos Estimados da API (interno)</summary>
-          <div class="cfg-usage-body" id="cfgUsageBody">
-            <span class="meta-subtle">Carregando consumo…</span>
-          </div>
-        </details>
-
-        <details class="cfg-usage-details" id="cfgBackupDetails">
-          <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
-          <div class="cfg-usage-body">
-            <span class="meta-subtle">
-              Exporta reuniões, cofres (mantendo criptografia AES-256-GCM intacta), agenda, radar e documentos do Cérebro CPA.
-              <strong>Chaves de API e segredos de sessão nunca entram no backup.</strong>
-            </span>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-subtle" id="btnExportBackup">Baixar Backup (.zip)</button>
-              <label class="btn btn-subtle" for="backupImportInput" style="cursor:pointer;">Restaurar Backup (.zip)</label>
-              <input type="file" id="backupImportInput" accept=".zip" hidden />
+        <!-- ABA 2: Assistente & Lentes -->
+        <div class="pref-pane hidden" id="prefPaneAssistant">
+          <div class="cfg-group">
+            <div class="cfg-title">Identidade da Assistente</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Nome da assistente</span>
+                <input type="text" id="prefIdentityName" placeholder="AURA" />
+              </label>
+              <label class="field">
+                <span>Seu nome (para identificar você nas calls)</span>
+                <input type="text" id="prefIdentityUser" placeholder="Ex.: Rafael" />
+              </label>
             </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Tom das respostas</span>
+                <select id="prefIdentityTone">
+                  <option value="direta">Direta ao ponto</option>
+                  <option value="executiva">Executiva &amp; Estratégica</option>
+                  <option value="amigavel">Amigável &amp; Colaborativa</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Detalhamento das atas</span>
+                <select id="prefMinutesDetail">
+                  <option value="resumida">Resumida (enxuta)</option>
+                  <option value="padrao">Padrão</option>
+                  <option value="detalhada">Detalhada (profunda)</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>Contexto da Empresa</span>
+              <textarea id="cfgCompanyContext" rows="4"></textarea>
+            </label>
           </div>
-        </details>
+
+          <div class="cfg-group">
+            <div class="pref-section-head">
+              <div class="cfg-title" style="margin:0;">Editor de Lentes de Análise</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-subtle" id="btnAddLens">+ Nova Lente</button>
+                <button type="button" class="btn btn-subtle" id="btnResetLenses">Restaurar padrão</button>
+              </div>
+            </div>
+            <div class="lenses-editor-list" id="prefLensesList"></div>
+          </div>
+        </div>
+
+        <!-- ABA 3: Glossário & Privacidade -->
+        <div class="pref-pane hidden" id="prefPanePrivacy">
+          <div class="cfg-group">
+            <div class="cfg-title">Glossário Corporativo (melhora transcrição e atas)</div>
+            <label class="field">
+              <span>Siglas, nomes próprios, setores e termos técnicos (separados por vírgula)</span>
+              <textarea id="prefGlossary" rows="3" placeholder="Ex.: Grupo CPA, MPS, POP, Ricoh, Kyocera, Sicredi, RACI"></textarea>
+            </label>
+          </div>
+
+          <div class="cfg-group">
+            <div class="cfg-title">Privacidade &amp; LGPD</div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfgPrivacyShield" />
+              <span>Escudo de Privacidade (mascara CPF, CNPJ, e-mails, telefones e cartões antes de enviar à IA e restaura localmente)</span>
+            </label>
+            <label class="field">
+              <span>Termos confidenciais adicionais (separados por vírgula)</span>
+              <input type="text" id="cfgCustomTerms" placeholder="Ex.: Sicredi, Contrato 2026, Projeto Alfa" />
+            </label>
+          </div>
+
+          <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API + Backup -->
+          <details class="cfg-usage-details" id="cfgUsageDetails">
+            <summary>Consumo &amp; Gastos Estimados da API (interno)</summary>
+            <div class="cfg-usage-body" id="cfgUsageBody">
+              <span class="meta-subtle">Carregando consumo…</span>
+            </div>
+          </details>
+
+          <details class="cfg-usage-details" id="cfgBackupDetails">
+            <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
+            <div class="cfg-usage-body">
+              <span class="meta-subtle">
+                Exporta reuniões, cofres (mantendo criptografia AES-256-GCM intacta), agenda, radar e documentos do Cérebro CPA.
+                <strong>Chaves de API e segredos de sessão nunca entram no backup.</strong>
+              </span>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-subtle" id="btnExportBackup">Baixar Backup (.zip)</button>
+                <label class="btn btn-subtle" for="backupImportInput" style="cursor:pointer;">Restaurar Backup (.zip)</label>
+                <input type="file" id="backupImportInput" accept=".zip" hidden />
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- ABA 4: Voz & Escuta -->
+        <div class="pref-pane hidden" id="prefPaneVoice">
+          <div class="cfg-group">
+            <div class="cfg-title">Voz da AURA (TTS)</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Voz em Português (Edge TTS / Neural)</span>
+                <select id="prefTtsVoice">
+                  <option value="pt-BR-ThalitaMultilingualNeural">Thalita (Natural · Executiva)</option>
+                  <option value="pt-BR-FranciscaNeural">Francisca (Clara · Padrão)</option>
+                  <option value="pt-BR-AntonioNeural">Antonio (Masculina · Sóbria)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Velocidade da fala (<span id="prefTtsSpeedLabel">1.0x</span>)</span>
+                <input type="range" id="prefTtsSpeed" min="0.8" max="1.5" step="0.05" value="1.0" />
+              </label>
+            </div>
+            <p class="meta-subtle">O motor de síntese neural (Edge TTS + streaming por frase) e o botão "Testar voz" serão ativados na Rodada 2 usando estas preferências.</p>
+          </div>
+
+          <div class="cfg-group">
+            <div class="cfg-title">Escuta &amp; Exportação</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Transcrição ao vivo</span>
+                <select id="cfgTranscribeMode">
+                  <option value="gemini_live">Gemini Live Transcribe (alta precisão)</option>
+                  <option value="browser">Navegador Chrome/Edge (gratuito)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Auto-analisar (segundos · 0 desliga)</span>
+                <input type="number" id="cfgAutoInterval" min="0" max="600" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Participantes desta reunião (opcional)</span>
+              <input type="text" id="cfgParticipants" placeholder="Ex.: Diretoria, TI, Comercial" />
+            </label>
+            <label class="field">
+              <span>Pasta para exportar atas (.md)</span>
+              <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" id="btnResetAllPrefs" style="margin-right:auto;">Restaurar preferências</button>
         <button class="btn btn-subtle" id="btnCancelSettings">Cancelar</button>
         <button class="btn btn-primary" id="btnSaveSettings">Salvar</button>
       </div>
@@ -1037,6 +1218,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

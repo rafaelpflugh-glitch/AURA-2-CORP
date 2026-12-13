@@ -1,27 +1,16 @@
-"""Camada plugável de provedores de IA (Gemini, Claude, OpenAI/Ollama local)."""
+"""Camada plugável e roteador de IA em 4 slots (Groq, Gemini, Claude, OpenAI, OpenRouter, Deepgram, Ollama)."""
 
 from __future__ import annotations
 
 from config import AppConfig
 from providers.base import AIProvider
-from providers.claude_provider import ClaudeProvider
-from providers.gemini_provider import GeminiProvider
-from providers.openai_compat import OpenAICompatProvider
+from providers.router import RoutedAIProvider, test_single_provider
+from services.preferences import load_preferences
 
 
-def get_provider(cfg: AppConfig) -> AIProvider:
-    provider_name = (cfg.ai_provider or "gemini").lower()
-    if provider_name == "claude":
-        return ClaudeProvider(api_key=cfg.claude_api_key, model=cfg.claude_model)
-    if provider_name == "openai_compat":
-        return OpenAICompatProvider(
-            base_url=cfg.openai_compat_base_url,
-            api_key=cfg.openai_compat_api_key,
-            model=cfg.openai_compat_model,
-        )
-    return GeminiProvider(
-        api_key=cfg.gemini_api_key,
-        live_model=cfg.gemini_live_model,
-        deep_model=cfg.gemini_deep_model,
-        transcribe_model=cfg.gemini_transcribe_model,
-    )
+def get_provider(cfg: AppConfig, *, local_only: bool = False) -> AIProvider:
+    prefs = load_preferences(cfg)
+    return RoutedAIProvider(cfg, prefs, force_local_only=local_only)
+
+
+__all__ = ["AIProvider", "RoutedAIProvider", "get_provider", "test_single_provider"]

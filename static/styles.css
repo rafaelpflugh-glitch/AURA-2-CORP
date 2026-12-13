@@ -2831,3 +2831,121 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
   .minutes-doc th { background: #f3f4f6 !important; }
   .minutes-doc h2, .minutes-doc th, .minutes-doc td { border-color: #d1d5db !important; }
 }
+
+/* ─── Minha AURA (Preferências em Abas, Presets 4 Slots e Editor de Lentes — usando paleta atual) ─── */
+.pref-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 20px 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.pref-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pref-tab:hover { color: var(--text); }
+.pref-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--brand);
+}
+.pref-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .preset-grid { grid-template-columns: 1fr; }
+}
+.preset-card {
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text);
+}
+.preset-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.preset-card.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+.preset-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.preset-card-title { font-weight: 600; font-size: 13.5px; }
+.preset-card-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+}
+.preset-card-desc { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.pref-free-notice {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--warn);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.key-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.key-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+.pref-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.lenses-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lens-edit-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lens-edit-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.lens-edit-head input { flex: 1; }

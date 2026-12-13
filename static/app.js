@@ -337,10 +337,45 @@ function initTooltips() {
   window.addEventListener("blur", hide);
 }
 
+async function syncDynamicLensDropdowns(lenses) {
+  const list = Array.isArray(lenses) && lenses.length ? lenses : [];
+  if (!list.length) return;
+  for (const selId of ["meetingLensSelect", "agLens", "newVaultLens"]) {
+    const sel = $(selId);
+    if (!sel) continue;
+    const prev = sel.value;
+    sel.innerHTML = list
+      .map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.label)}</option>`)
+      .join("");
+    if (prev && list.some((l) => l.id === prev)) {
+      sel.value = prev;
+    }
+  }
+}
+
 async function loadAppConfig() {
-  state.config = await api("/api/config");
-  const labels = { gemini: "Gemini", claude: "Claude", openai_compat: "Local" };
-  $("providerLabel").textContent = labels[state.config.ai_provider] || state.config.ai_provider;
+  const [cfg, prefs] = await Promise.all([
+    api("/api/config"),
+    api("/api/preferences").catch(() => null),
+  ]);
+  state.config = cfg;
+  state.preferences = prefs;
+  const presetLabels = {
+    free_optimized: "Grátis",
+    max_precision: "Precisão",
+    balanced: "Equilibrado",
+    local_only: "100% Local",
+    custom: "4 Slots",
+  };
+  const fallbackLabels = { gemini: "Gemini", claude: "Claude", openai_compat: "Local" };
+  const activePreset = prefs?.ai?.preset;
+  $("providerLabel").textContent =
+    (activePreset && presetLabels[activePreset]) ||
+    fallbackLabels[state.config.ai_provider] ||
+    state.config.ai_provider;
+  if (prefs?.lenses) {
+    syncDynamicLensDropdowns(prefs.lenses);
+  }
 }
 
 // ─── Cofres Corporativos (Isolamento por Setor & AES-256-GCM) ────────────────
@@ -2448,13 +2483,183 @@ async function loadDemoMeeting() {
   toast("Exemplo carregado. Clique em 'Analisar' no topo.", "success");
 }
 
-// ─── Modais (Configurações, Celular QR Code, Reprocessar) ────────────────────
+// ─── Modais (Minha AURA / Preferências, Celular QR Code, Reprocessar) ───────
 
-function syncProviderPanels() {
-  const p = $("cfgProvider").value;
-  $("panelGemini").classList.toggle("hidden", p !== "gemini");
-  $("panelClaude").classList.toggle("hidden", p !== "claude");
-  $("panelOpenAI").classList.toggle("hidden", p !== "openai_compat");
+let prefDraftLenses = [];
+let prefActivePreset = "free_optimized";
+
+function switchPrefTab(tabId) {
+  document.querySelectorAll("#prefTabs .pref-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.prefTab === tabId);
+  });
+  const map = {
+    ai: "prefPaneAi",
+    assistant: "prefPaneAssistant",
+    privacy: "prefPanePrivacy",
+    voice: "prefPaneVoice",
+  };
+  Object.entries(map).forEach(([k, id]) => {
+    const el = $(id);
+    if (el) el.classList.toggle("hidden", k !== tabId);
+  });
+}
+
+function renderPresetCards(presets, activeId) {
+  const grid = $("prefPresetGrid");
+  if (!grid) return;
+  prefActivePreset = activeId || "free_optimized";
+  grid.innerHTML = (presets || [])
+    .map(
+      (p) => `
+      <button type="button" class="preset-card ${p.id === prefActivePreset ? "active" : ""}" data-preset-id="${escapeHtml(p.id)}">
+        <div class="preset-card-top">
+          <span class="preset-card-title">${escapeHtml(p.label)}</span>
+          <span class="preset-card-badge">${escapeHtml(p.badge || "")}</span>
+        </div>
+        <div class="preset-card-desc">${escapeHtml(p.description || "")}</div>
+      </button>`
+    )
+    .join("");
+
+  grid.querySelectorAll(".preset-card").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.presetId;
+      try {
+        const updated = await api("/api/preferences/apply-preset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preset: pid }),
+        });
+        state.preferences = updated;
+        populatePreferencesFields(updated);
+        await loadAppConfig();
+        toast(`Preset "${btn.querySelector(".preset-card-title")?.textContent}" aplicado!`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+}
+
+function renderLensesEditor() {
+  const host = $("prefLensesList");
+  if (!host) return;
+  host.innerHTML = prefDraftLenses
+    .map(
+      (l, idx) => `
+      <div class="lens-edit-card" data-lens-idx="${idx}">
+        <div class="lens-edit-head">
+          <input type="text" class="lens-ed-label" value="${escapeHtml(l.label || "")}" placeholder="Nome da lente" />
+          <input type="text" class="lens-ed-desc" value="${escapeHtml(l.description || "")}" placeholder="Descrição curta" />
+          ${
+            prefDraftLenses.length > 1
+              ? `<button type="button" class="btn btn-subtle lens-ed-del" data-del-lens="${idx}" title="Remover lente">✕</button>`
+              : ""
+          }
+        </div>
+        <textarea class="lens-ed-guidance" rows="2" placeholder="Instruções em português simples do que a IA deve priorizar nesta lente...">${escapeHtml(l.guidance || "")}</textarea>
+      </div>`
+    )
+    .join("");
+
+  host.querySelectorAll(".lens-ed-del").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      collectLensesFromDom();
+      const idx = parseInt(btn.dataset.delLens, 10);
+      if (!Number.isNaN(idx)) {
+        prefDraftLenses.splice(idx, 1);
+        renderLensesEditor();
+      }
+    });
+  });
+}
+
+function collectLensesFromDom() {
+  const host = $("prefLensesList");
+  if (!host) return prefDraftLenses;
+  const cards = Array.from(host.querySelectorAll(".lens-edit-card"));
+  if (!cards.length) return prefDraftLenses;
+  prefDraftLenses = cards.map((card, i) => {
+    const prev = prefDraftLenses[i] || {};
+    const label = card.querySelector(".lens-ed-label")?.value.trim() || prev.label || "Lente";
+    const description = card.querySelector(".lens-ed-desc")?.value.trim() || "";
+    const guidance = card.querySelector(".lens-ed-guidance")?.value.trim() || "";
+    return {
+      id: prev.id || "",
+      label,
+      description,
+      guidance,
+      is_default: Boolean(prev.is_default),
+    };
+  });
+  return prefDraftLenses;
+}
+
+function populatePreferencesFields(prefs) {
+  if (!prefs) return;
+  const ai = prefs.ai || {};
+  const keys = prefs.keys || {};
+  const ident = prefs.identity || {};
+
+  renderPresetCards(prefs.presets || [], ai.preset || "free_optimized");
+
+  const notice = $("prefFreeNotice");
+  if (notice) {
+    if (prefs.using_free_external_api && prefs.free_api_notice) {
+      notice.textContent = prefs.free_api_notice;
+      notice.classList.remove("hidden");
+    } else {
+      notice.classList.add("hidden");
+    }
+  }
+
+  // Chaves (sempre limpa campos de senha e mostra status mascarado)
+  const keyMap = [
+    ["prefKeyGroq", "keyStatus_groq", "groq_api_key"],
+    ["prefKeyGemini", "keyStatus_gemini", "gemini_api_key"],
+    ["prefKeyClaude", "keyStatus_claude", "claude_api_key"],
+    ["prefKeyOpenAI", "keyStatus_openai", "openai_api_key"],
+    ["prefKeyOpenRouter", "keyStatus_openrouter", "openrouter_api_key"],
+    ["prefKeyDeepgram", "keyStatus_deepgram", "deepgram_api_key"],
+    ["prefKeyElevenLabs", "keyStatus_elevenlabs", "elevenlabs_api_key"],
+  ];
+  for (const [inputId, statusId, field] of keyMap) {
+    const inp = $(inputId);
+    if (inp) inp.value = "";
+    const st = $(statusId);
+    if (st) {
+      st.textContent = keys[`has_${field}`]
+        ? `(salva: ${keys[`${field}_masked`] || "••••"})`
+        : "(não definida)";
+    }
+  }
+  if ($("prefOllamaUrl")) $("prefOllamaUrl").value = keys.ollama_base_url || "http://localhost:11434/v1";
+  if ($("prefOllamaModel")) $("prefOllamaModel").value = keys.ollama_model || "qwen2.5:14b";
+
+  // 4 Slots avançados
+  if ($("prefSlotStt")) $("prefSlotStt").value = ai.stt_provider || "groq_whisper";
+  if ($("prefSlotSttModel")) $("prefSlotSttModel").value = ai.stt_model || "whisper-large-v3-turbo";
+  if ($("prefSlotFast")) $("prefSlotFast").value = ai.fast_llm || "groq";
+  if ($("prefSlotFastModel")) $("prefSlotFastModel").value = ai.fast_model || "llama-3.3-70b-versatile";
+  if ($("prefSlotDeep")) $("prefSlotDeep").value = ai.deep_llm || "gemini_hydrogen";
+  if ($("prefSlotDeepModel")) $("prefSlotDeepModel").value = ai.deep_model || "gemini-4-hydrogen";
+  if ($("prefSlotDeepReasoning")) $("prefSlotDeepReasoning").value = ai.deep_reasoning || "high";
+  if ($("prefSlotTts")) $("prefSlotTts").value = ai.tts_provider || "edge_tts";
+
+  // Identidade & Lentes
+  if ($("prefIdentityName")) $("prefIdentityName").value = ident.name || "AURA";
+  if ($("prefIdentityUser")) $("prefIdentityUser").value = ident.user_name || "";
+  if ($("prefIdentityTone")) $("prefIdentityTone").value = ident.tone || "executiva";
+  if ($("prefMinutesDetail")) $("prefMinutesDetail").value = ident.minutes_detail || "padrao";
+  prefDraftLenses = (prefs.lenses || []).map((x) => ({ ...x }));
+  renderLensesEditor();
+
+  // Glossário & Voz
+  if ($("prefGlossary")) $("prefGlossary").value = (prefs.glossary || []).join(", ");
+  if ($("prefTtsVoice")) $("prefTtsVoice").value = ai.tts_voice || "pt-BR-ThalitaMultilingualNeural";
+  const speed = Number(ai.tts_speed || 1.0);
+  if ($("prefTtsSpeed")) $("prefTtsSpeed").value = String(speed);
+  if ($("prefTtsSpeedLabel")) $("prefTtsSpeedLabel").textContent = `${speed.toFixed(2).replace(/0$/, "")}x`;
 }
 
 async function refreshApiUsagePanel() {
@@ -2479,8 +2684,8 @@ async function refreshApiUsagePanel() {
 
     body.innerHTML = `
       <div class="meta-subtle">
-        No <strong>Free Tier</strong> (sem cartão no Google AI Studio) o valor cobrado é <strong>R$ 0,00</strong>.
-        Os números abaixo simulam o custo real no <em>Paid Tier</em> corporativo (US$ 1 ≈ R$ ${(u.usd_to_brl || 5.8).toFixed(2)}).
+        No <strong>Free Tier</strong> (Groq / Google AI Studio sem cartão) o valor cobrado é <strong>R$ 0,00</strong>.
+        Os números abaixo simulam o custo no <em>Paid Tier</em> corporativo (US$ 1 ≈ R$ ${(u.usd_to_brl || 5.8).toFixed(2)}).
       </div>
       <div class="usage-grid">
         <div class="usage-stat">
@@ -2517,27 +2722,19 @@ async function refreshApiUsagePanel() {
 async function openSettingsModal() {
   const details = $("cfgUsageDetails");
   if (details) details.open = false;
-  const cfg = await api("/api/config");
+  switchPrefTab("ai");
+
+  const [cfg, prefs] = await Promise.all([api("/api/config"), api("/api/preferences")]);
   state.config = cfg;
+  state.preferences = prefs;
 
-  $("cfgProvider").value = cfg.ai_provider || "gemini";
-  syncProviderPanels();
-
-  $("cfgGeminiKey").value = "";
-  $("geminiKeyStatus").textContent = cfg.has_gemini_key ? `(salva: ${cfg.gemini_api_key_masked})` : "(não definida)";
-  $("cfgGeminiLiveModel").value = cfg.gemini_live_model || "gemini-3.5-flash-lite";
-  $("cfgGeminiDeepModel").value = cfg.gemini_deep_model || "gemini-3.5-flash-lite";
-
-  $("cfgClaudeKey").value = "";
-  $("claudeKeyStatus").textContent = cfg.has_claude_key ? `(salva: ${cfg.claude_api_key_masked})` : "";
-  $("cfgClaudeModel").value = cfg.claude_model || "claude-sonnet-4-20250514";
-
-  $("cfgOpenAIBaseUrl").value = cfg.openai_compat_base_url || "http://localhost:11434/v1";
-  $("cfgOpenAIKey").value = cfg.openai_compat_api_key || "ollama";
-  $("cfgOpenAIModel").value = cfg.openai_compat_model || "qwen2.5:14b";
+  populatePreferencesFields(prefs);
 
   $("cfgPrivacyShield").checked = cfg.privacy_shield_enabled !== false;
-  $("cfgCustomTerms").value = (cfg.custom_confidential_terms || []).join(", ");
+  const mergedTerms = Array.from(
+    new Set([...(cfg.custom_confidential_terms || []), ...(prefs.extra_confidential_terms || [])])
+  );
+  $("cfgCustomTerms").value = mergedTerms.join(", ");
 
   $("cfgTranscribeMode").value = cfg.live_transcription_mode || "gemini_live";
   $("cfgAutoInterval").value = cfg.auto_analyze_interval_sec ?? 60;
@@ -2549,33 +2746,89 @@ async function openSettingsModal() {
   $("settingsModal").classList.remove("hidden");
 }
 
+function buildPreferencesPayload() {
+  const splitCsv = (id) =>
+    ($(id)?.value || "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+  const keys = {
+    ollama_base_url: $("prefOllamaUrl")?.value.trim() || "http://localhost:11434/v1",
+    ollama_model: $("prefOllamaModel")?.value.trim() || "qwen2.5:14b",
+  };
+  const secretMap = [
+    ["prefKeyGroq", "groq_api_key"],
+    ["prefKeyGemini", "gemini_api_key"],
+    ["prefKeyClaude", "claude_api_key"],
+    ["prefKeyOpenAI", "openai_api_key"],
+    ["prefKeyOpenRouter", "openrouter_api_key"],
+    ["prefKeyDeepgram", "deepgram_api_key"],
+    ["prefKeyElevenLabs", "elevenlabs_api_key"],
+  ];
+  for (const [id, field] of secretMap) {
+    const val = $(id)?.value.trim();
+    if (val) keys[field] = val;
+  }
+
+  return {
+    identity: {
+      name: $("prefIdentityName")?.value.trim() || "AURA",
+      user_name: $("prefIdentityUser")?.value.trim() || "",
+      tone: $("prefIdentityTone")?.value || "executiva",
+      minutes_detail: $("prefMinutesDetail")?.value || "padrao",
+    },
+    glossary: splitCsv("prefGlossary"),
+    extra_confidential_terms: splitCsv("cfgCustomTerms"),
+    lenses: collectLensesFromDom(),
+    ai: {
+      preset: prefActivePreset,
+      stt_provider: $("prefSlotStt")?.value || "groq_whisper",
+      stt_model: $("prefSlotSttModel")?.value.trim() || "whisper-large-v3-turbo",
+      fast_llm: $("prefSlotFast")?.value || "groq",
+      fast_model: $("prefSlotFastModel")?.value.trim() || "llama-3.3-70b-versatile",
+      deep_llm: $("prefSlotDeep")?.value || "gemini_hydrogen",
+      deep_model: $("prefSlotDeepModel")?.value.trim() || "gemini-4-hydrogen",
+      deep_reasoning: $("prefSlotDeepReasoning")?.value || "high",
+      tts_provider: $("prefSlotTts")?.value || "edge_tts",
+      tts_voice: $("prefTtsVoice")?.value || "pt-BR-ThalitaMultilingualNeural",
+      tts_speed: parseFloat($("prefTtsSpeed")?.value || "1.0") || 1.0,
+    },
+    keys,
+  };
+}
+
 function buildConfigPayload() {
-  const customTerms = $("cfgCustomTerms")
-    .value.split(",")
+  const customTerms = ($("cfgCustomTerms")?.value || "")
+    .split(",")
     .map((t) => t.trim())
     .filter(Boolean);
 
   const payload = {
-    ai_provider: $("cfgProvider").value,
-    gemini_live_model: $("cfgGeminiLiveModel").value.trim(),
-    gemini_deep_model: $("cfgGeminiDeepModel").value.trim(),
-    claude_model: $("cfgClaudeModel").value.trim(),
-    openai_compat_base_url: $("cfgOpenAIBaseUrl").value.trim(),
-    openai_compat_api_key: $("cfgOpenAIKey").value.trim(),
-    openai_compat_model: $("cfgOpenAIModel").value.trim(),
     privacy_shield_enabled: $("cfgPrivacyShield").checked,
     custom_confidential_terms: customTerms,
     live_transcription_mode: $("cfgTranscribeMode").value,
     auto_analyze_interval_sec: parseInt($("cfgAutoInterval").value, 10) || 0,
     export_folder: $("cfgExportFolder").value.trim(),
     company_context: $("cfgCompanyContext").value.trim(),
+    openai_compat_base_url: $("prefOllamaUrl")?.value.trim() || "http://localhost:11434/v1",
+    openai_compat_model: $("prefOllamaModel")?.value.trim() || "qwen2.5:14b",
   };
-  if ($("cfgGeminiKey").value.trim()) payload.gemini_api_key = $("cfgGeminiKey").value.trim();
-  if ($("cfgClaudeKey").value.trim()) payload.claude_api_key = $("cfgClaudeKey").value.trim();
+  const gKey = $("prefKeyGemini")?.value.trim();
+  const cKey = $("prefKeyClaude")?.value.trim();
+  if (gKey) payload.gemini_api_key = gKey;
+  if (cKey) payload.claude_api_key = cKey;
   return payload;
 }
 
 async function saveSettingsModal(closeAfter = true) {
+  const updatedPrefs = await api("/api/preferences", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(buildPreferencesPayload()),
+  });
+  state.preferences = updatedPrefs;
+
   await api("/api/config", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2589,16 +2842,42 @@ async function saveSettingsModal(closeAfter = true) {
   await loadAppConfig();
   if (closeAfter) {
     $("settingsModal").classList.add("hidden");
-    toast("Configurações salvas.", "success");
+    toast("Preferências da AURA salvas.", "success");
+  } else {
+    populatePreferencesFields(updatedPrefs);
+  }
+}
+
+async function testSingleProvider(providerId, btnEl) {
+  const orig = btnEl?.textContent || "Testar";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "…";
+  }
+  try {
+    await saveSettingsModal(false);
+    const res = await api(`/api/providers/test/${encodeURIComponent(providerId)}`, { method: "POST" });
+    toast(`${providerId.toUpperCase()} conectado (${res.reply || "OK"})!`, "success");
+    if (btnEl) btnEl.textContent = "OK ✓";
+  } catch (err) {
+    toast(err.message, "error");
+    if (btnEl) btnEl.textContent = "Erro";
+  } finally {
+    setTimeout(() => {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = orig;
+      }
+    }, 1800);
   }
 }
 
 async function testConnection() {
-  $("testConnStatus").textContent = "Testando…";
+  $("testConnStatus").textContent = "Testando roteador…";
   try {
     await saveSettingsModal(false);
     const res = await api("/api/providers/test", { method: "POST" });
-    $("testConnStatus").textContent = `Conexão ${res.provider} OK`;
+    $("testConnStatus").textContent = `Roteador OK (${res.provider})`;
     toast(`Conexão com ${res.provider} OK!`, "success");
   } catch (err) {
     $("testConnStatus").textContent = "Falhou";
@@ -2614,7 +2893,7 @@ async function fetchModels() {
     const dl = $("availableModelsList");
     dl.innerHTML = (res.models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
     $("testConnStatus").textContent = `${res.models.length} modelos carregados`;
-    toast(`${res.models.length} modelos disponíveis carregados nos campos acima.`, "success");
+    toast(`${res.models.length} modelos disponíveis carregados nos campos de modelo.`, "success");
   } catch (err) {
     $("testConnStatus").textContent = "";
     toast(err.message, "error");
@@ -3913,14 +4192,65 @@ function bindEvents() {
     setTimeout(() => window.print(), 100);
   });
 
-  // Modais Config & Celular
+  // Modais Minha AURA (Preferências) & Celular
   $("btnOpenSettings").addEventListener("click", openSettingsModal);
   $("btnCloseSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
   $("btnCancelSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
   $("btnSaveSettings").addEventListener("click", () => saveSettingsModal(true));
-  $("cfgProvider").addEventListener("change", syncProviderPanels);
   $("btnTestConnection").addEventListener("click", testConnection);
   $("btnFetchModels").addEventListener("click", fetchModels);
+
+  document.querySelectorAll("#prefTabs .pref-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchPrefTab(btn.dataset.prefTab));
+  });
+  document.querySelectorAll(".btn-test-prov").forEach((btn) => {
+    btn.addEventListener("click", () => testSingleProvider(btn.dataset.testProvider, btn));
+  });
+  for (const id of ["prefSlotStt", "prefSlotFast", "prefSlotDeep", "prefSlotTts"]) {
+    $(id)?.addEventListener("change", () => {
+      prefActivePreset = "custom";
+      document.querySelectorAll("#prefPresetGrid .preset-card").forEach((c) => c.classList.remove("active"));
+    });
+  }
+  $("prefTtsSpeed")?.addEventListener("input", () => {
+    const v = parseFloat($("prefTtsSpeed").value || "1.0");
+    if ($("prefTtsSpeedLabel")) $("prefTtsSpeedLabel").textContent = `${v.toFixed(2).replace(/0$/, "")}x`;
+  });
+  $("btnAddLens")?.addEventListener("click", () => {
+    collectLensesFromDom();
+    prefDraftLenses.push({
+      id: "",
+      label: "Nova Lente",
+      description: "",
+      guidance: "LENTE ATIVA: descreva aqui o que a IA deve priorizar nesta reunião.",
+      is_default: false,
+    });
+    renderLensesEditor();
+  });
+  $("btnResetLenses")?.addEventListener("click", async () => {
+    if (!confirm("Restaurar as 5 lentes padrão do Grupo CPA?")) return;
+    const updated = await api("/api/preferences/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ section: "lenses" }),
+    });
+    state.preferences = updated;
+    populatePreferencesFields(updated);
+    syncDynamicLensDropdowns(updated.lenses);
+    toast("Lentes restauradas ao padrão.", "info");
+  });
+  $("btnResetAllPrefs")?.addEventListener("click", async () => {
+    if (!confirm("Restaurar preferências padrão? (Suas chaves de API salvas serão mantidas.)")) return;
+    const updated = await api("/api/preferences/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ section: "all" }),
+    });
+    state.preferences = updated;
+    populatePreferencesFields(updated);
+    await loadAppConfig();
+    toast("Preferências restauradas (chaves preservadas).", "info");
+  });
 
   $("btnOpenMobile").addEventListener("click", openMobileModal);
   $("btnCloseMobile").addEventListener("click", () => $("mobileModal").classList.add("hidden"));

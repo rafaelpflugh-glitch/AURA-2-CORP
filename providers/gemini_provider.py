@@ -36,16 +36,18 @@ class GeminiProvider(AIProvider):
         live_model: str = "gemini-4-hydrogen",
         deep_model: str = "gemini-4-hydrogen",
         transcribe_model: str = "gemini-3.5-transcribe",
+        deep_thinking_level: str = "low",
     ) -> None:
         self.api_key = (api_key or "").strip()
         self.live_model = live_model or "gemini-4-hydrogen"
         self.deep_model = deep_model or "gemini-4-hydrogen"
         self.transcribe_model = transcribe_model or "gemini-3.5-transcribe"
+        self.deep_thinking_level = deep_thinking_level or "low"
 
     def _require_key(self) -> None:
         if not self.api_key:
             raise ValueError(
-                "Gemini API Key não configurada. Clique em 'Configurações' no topo "
+                "Gemini API Key não configurada. Clique em 'Minha AURA' (Preferências) "
                 "e cole sua chave do Google AI Studio (aistudio.google.com)."
             )
 
@@ -53,14 +55,16 @@ class GeminiProvider(AIProvider):
         return self.deep_model if deep else self.live_model
 
     def _generation_config(self, target_model: str, deep: bool) -> dict[str, Any] | None:
-        """Controla o thinking_level para resposta rápida (evita default 'high' lento)."""
+        """Controla o thinking_level: alto no deep quando pedido (ex.: gemini-4-neon), leve no rápido."""
         m = (target_model or "").lower()
         if m.startswith("gemini-4-"):
+            if deep and self.deep_thinking_level in ("low", "medium", "high"):
+                return {"thinking_level": self.deep_thinking_level}
             return {"thinking_level": "low"}
         if "flash-lite" in m or "gemini-3.6-flash" in m:
             return {"thinking_level": "minimal"}
         if "gemini-3.8-flash" in m:
-            return {"thinking_level": "low"}
+            return {"thinking_level": "medium" if (deep and self.deep_thinking_level == "high") else "low"}
         return None
 
     async def generate_text(

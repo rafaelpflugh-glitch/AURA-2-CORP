@@ -14,6 +14,11 @@ from google import genai
 
 from config import AppConfig
 from providers import get_provider
+from services.preferences import (
+    get_lens_map,
+    get_merged_confidential_terms,
+    load_preferences,
+)
 from services.privacy_shield import PrivacyShield
 from storage import (
     build_cross_meeting_memory,
@@ -247,29 +252,61 @@ FINAL_MINUTES_SCHEMA: dict[str, Any] = {
 
 
 def _check_local_only_policy(meeting: dict[str, Any], cfg: AppConfig) -> None:
-    if meeting.get("local_only") and cfg.ai_provider != "openai_compat":
+    if not meeting.get("local_only"):
+        return
+    prefs = load_preferences(cfg)
+    if not (prefs.keys.ollama_base_url or cfg.openai_compat_base_url):
         raise ValueError(
             "Esta reunião está marcada como '100% Local' (sigilo máximo). "
-            "O envio para APIs em nuvem está bloqueado pela política de privacidade. "
-            "Use um modelo local (Ollama) ou altere o sigilo da reunião."
+            "Configure o endereço do servidor Ollama local em 'Minha AURA' para processar offline."
         )
 
 
+def _get_lens_info(lens_key: str | None) -> dict[str, str]:
+    lens_map = get_lens_map()
+    key = lens_key or "solucoes_digitais"
+    if key in lens_map:
+        return lens_map[key]
+    if key in MEETING_LENSES:
+        return MEETING_LENSES[key]
+    return next(iter(lens_map.values()), MEETING_LENSES["solucoes_digitais"])
+
+
 def _get_lens_guidance(lens_key: str | None) -> str:
-    info = MEETING_LENSES.get(lens_key or "solucoes_digitais") or MEETING_LENSES["solucoes_digitais"]
-    return info["guidance"]
+    return _get_lens_info(lens_key)["guidance"]
 
 
 def _build_system_instruction(cfg: AppConfig, lens_key: str | None = None) -> str:
-    return f"""Você é AURA Corporativo — copiloto estratégico de reuniões do Grupo CPA, conselheiro sênior de negócios, gestão de qualidade, tecnologia, software e eletrônica/IoT.
+    prefs = load_preferences(cfg)
+    ident = prefs.identity
+    tone_map = {
+        "direta": "direto ao ponto, objetivo e sem rodeios",
+        "executiva": "sóbrio, executivo, estratégico e objetivo",
+        "amigavel": "cordial, acessível, colaborativo e claro",
+    }
+    detail_map = {
+        "resumida": "Seja enxuto e priorize apenas decisões e próximos passos críticos.",
+        "padrao": "Equilibre contexto estratégico com objetividade operacional.",
+        "detalhada": "Entregue análise aprofundada com justificativas, nuances e riscos completos.",
+    }
+    tone_desc = tone_map.get(ident.tone, tone_map["executiva"])
+    detail_desc = detail_map.get(ident.minutes_detail, detail_map["padrao"])
+    glossary_block = (
+        f"\nGLOSSÁRIO CORPORATIVO (respeite a grafia e contexto destes termos): {', '.join(prefs.glossary[:40])}"
+        if prefs.glossary
+        else ""
+    )
+    user_block = f"\nUSUÁRIO PRINCIPAL: {ident.user_name}" if ident.user_name else ""
+
+    return f"""Você é {ident.name or 'AURA'} Corporativo — copiloto estratégico de reuniões do Grupo CPA, conselheiro sênior de negócios, gestão de qualidade, tecnologia, software e eletrônica/IoT.
 
 CONTEXTO DA EMPRESA:
-{cfg.company_context}
+{cfg.company_context}{user_block}{glossary_block}
 
 {_get_lens_guidance(lens_key)}
 
 REGRAS:
-1. Trabalhe sempre em português do Brasil com tom sóbrio, executivo e objetivo.
+1. Trabalhe sempre em português do Brasil com tom {tone_desc}. {detail_desc}
 2. Nunca invente fatos que não estejam na transcrição — separe com clareza o que foi falado na reunião versus as POSSIBILIDADES sugeridas por você.
 3. Se encontrar tokens mascarados pelo Escudo de Privacidade (como [CPF_1], [CNPJ_1], [CONFIDENCIAL_1]), preserve esses tokens exatamente como estão na resposta para que sejam restaurados localmente."""
 
@@ -286,7 +323,8 @@ def _attach_resolution_ids(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _prepare_extra_context(meeting: dict[str, Any], cfg: AppConfig, shield: PrivacyShield, token_map: dict[str, str]) -> str:
     parts: list[str] = []
-    allow_local = cfg.ai_provider == "openai_compat"
+    prefs = load_preferences(cfg)
+    allow_local = bool(meeting.get("local_only")) or prefs.ai.preset == "local_only" or cfg.ai_provider == "openai_compat"
     memory = build_cross_meeting_memory(
         meeting.get("id", ""),
         vault_id=meeting.get("vault_id", "geral"),
@@ -314,7 +352,7 @@ async def analyze_live_meeting(
     if not transcript_text.strip():
         raise ValueError("Ainda não há transcrição nesta reunião para analisar.")
 
-    shield = PrivacyShield(cfg.privacy_shield_enabled, cfg.custom_confidential_terms)
+    shield = PrivacyShield(cfg.privacy_shield_enabled, get_merged_confidential_terms(cfg))
     token_map: dict[str, str] = {}
     safe_title, _ = shield.redact(meeting.get("title", ""), token_map)
     safe_participants, _ = shield.redact(meeting.get("participants", ""), token_map)
@@ -322,7 +360,7 @@ async def analyze_live_meeting(
     safe_focus, _ = shield.redact(focus.strip(), token_map)
     extra_ctx = _prepare_extra_context(meeting, cfg, shield, token_map)
 
-    provider = get_provider(cfg)
+    provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
     prompt = f"""Analise de forma concisa (respostas curtas de 1 frase por item) a transcrição abaixo.
 
 METADADOS:
@@ -446,17 +484,17 @@ async def generate_final_minutes(
     if not transcript_text.strip():
         raise ValueError("Não há transcrição suficiente para gerar a ata final.")
 
-    shield = PrivacyShield(cfg.privacy_shield_enabled, cfg.custom_confidential_terms)
+    shield = PrivacyShield(cfg.privacy_shield_enabled, get_merged_confidential_terms(cfg))
     token_map: dict[str, str] = {}
     safe_title, _ = shield.redact(meeting.get("title", ""), token_map)
     safe_participants, _ = shield.redact(meeting.get("participants", ""), token_map)
     safe_transcript, _ = shield.redact(transcript_text, token_map)
     safe_focus, _ = shield.redact(focus.strip(), token_map)
     extra_ctx = _prepare_extra_context(meeting, cfg, shield, token_map)
-    lens_label = (MEETING_LENSES.get(meeting.get("lens") or "solucoes_digitais") or {}).get("label", "Geral")
+    lens_label = _get_lens_info(meeting.get("lens")).get("label", "Geral")
     created = (meeting.get("created_at") or "").replace("T", " ")[:16]
 
-    provider = get_provider(cfg)
+    provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
     prompt = f"""Escreva a ATA EXECUTIVA FINAL desta reunião diretamente em Markdown profissional, sóbrio e conciso (português do Brasil).
 
 METADADOS:
@@ -659,7 +697,7 @@ async def ask_copilot(
             history_lines.append(f"{role}: {safe_msg}")
     history_block = "\n".join(history_lines)
 
-    provider = get_provider(cfg)
+    provider = get_provider(cfg, local_only=bool((meeting or {}).get("local_only")))
     meeting_title = (meeting or {}).get("title") or "Assistente Geral"
     prompt = f"""Data e hora atual: {now_desc}
 
@@ -723,13 +761,13 @@ async def generate_deliverable(
     if not transcript_text.strip() and not attachments_text.strip():
         raise ValueError("Adicione transcrição ou anexe um documento antes de gerar o entregável.")
 
-    shield = PrivacyShield(cfg.privacy_shield_enabled, cfg.custom_confidential_terms)
+    shield = PrivacyShield(cfg.privacy_shield_enabled, get_merged_confidential_terms(cfg))
     token_map: dict[str, str] = {}
     safe_title, _ = shield.redact(meeting.get("title", ""), token_map)
     safe_transcript, _ = shield.redact(transcript_text, token_map)
     extra_ctx = _prepare_extra_context(meeting, cfg, shield, token_map)
 
-    provider = get_provider(cfg)
+    provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
     now_str = datetime.now().isoformat(timespec="seconds")
 
     if kind == "flowchart":
