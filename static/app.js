@@ -944,22 +944,39 @@ function renderAnalysis(analysis) {
   }
 
   if (!analysis || !analysis.summary) {
-    org.innerHTML = `
-      <div class="empty">
-        <div class="empty-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="2" width="6" height="12" rx="3" />
-            <path d="M5 10a7 7 0 0 0 14 0" />
-            <line x1="12" y1="19" x2="12" y2="22" />
-          </svg>
-        </div>
-        <div class="empty-title">Pronto para acompanhar a reunião</div>
-        Clique em <strong>Gravar</strong> para escutar a sala, anexe documentos de pauta ou importe um áudio.
-        <br />
-        <button class="empty-action" id="btnInlineDemo">Testar com uma reunião de exemplo</button>
-      </div>`;
-    const demoBtn = $("btnInlineDemo");
-    if (demoBtn) demoBtn.addEventListener("click", loadDemoMeeting);
+    const segCount = (state.currentMeeting?.transcript || []).length;
+    if (segCount > 0) {
+      org.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+            </svg>
+          </div>
+          <div class="empty-title">${segCount} fala(s) pronta(s) para análise</div>
+          Clique abaixo para a AURA organizar automaticamente o resumo, resoluções, tópicos, encaminhamentos e insights desta reunião.
+          <br /><br />
+          <button class="btn btn-primary" id="btnInlineAnalyzeNow">✦ Analisar reunião agora</button>
+        </div>`;
+      $("btnInlineAnalyzeNow")?.addEventListener("click", () => runLiveAnalysis(false));
+    } else {
+      org.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <line x1="12" y1="19" x2="12" y2="22" />
+            </svg>
+          </div>
+          <div class="empty-title">Pronto para acompanhar a reunião</div>
+          Clique em <strong>Gravar</strong> para escutar a sala, anexe documentos de pauta ou importe um áudio.
+          <br />
+          <button class="empty-action" id="btnInlineDemo">Testar com uma reunião de exemplo</button>
+        </div>`;
+      const demoBtn = $("btnInlineDemo");
+      if (demoBtn) demoBtn.addEventListener("click", loadDemoMeeting);
+    }
 
     radar.innerHTML = `
       <div class="copilot-guide">
@@ -2037,7 +2054,7 @@ function toggleVoiceCommand(targetMode) {
     $("btnVoiceChat")?.classList.remove("listening");
     $("btnVoiceAgenda")?.classList.remove("listening");
     input.placeholder = isAgenda
-      ? "Fale ou digite… ex.: 'tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde'"
+      ? "Fale ou digite… ex.: 'reunião de alinhamento amanhã às 10h; prazo entrega proposta sexta'"
       : "Pergunte ou peça algo (ex.: agendar reunião, criar lembrete)…";
     const spoken = input.value.trim();
     if (spoken) {

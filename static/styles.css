@@ -4361,3 +4361,98 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-
   color: var(--text-3);
   margin-right: 2px;
 }
+
+
+/* ─── Aproveitamento Completo da Tela em Widescreen (v25) ─── */
+.aura-home-shell {
+  max-width: 1360px;
+  width: 100%;
+  padding: 20px 32px 18px;
+  gap: 16px;
+}
+
+.aura-pulse-grid {
+  gap: 14px;
+}
+
+.aura-pulse-card {
+  padding: 16px 18px;
+}
+
+.aura-quick-grid {
+  gap: 12px;
+}
+
+.aura-action-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.aura-action-tile .tile-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+}
+
+.aura-empty-welcome {
+  width: 100%;
+  padding: 26px 28px;
+}
+
+.meeting-prep-stage {
+  padding: 24px 32px;
+}
+
+.meeting-prep-card {
+  max-width: 920px;
+  padding: 30px 34px;
+}
+
+.workspace {
+  grid-template-columns: 1.45fr 1fr;
+}
+
+.scroll-area {
+  padding: 22px 28px;
+}
+
+.copilot-guide {
+  max-width: none;
+  width: 100%;
+  margin: 8px 0;
+}
+
+.empty {
+  max-width: 560px;
+}
+
+.agenda-workspace {
+  grid-template-columns: 330px 1fr;
+}
+
+.agenda-empty-card {
+  max-width: 780px;
+  width: 100%;
+  margin: 24px auto;
+  padding: 32px 34px;
+}
+
+.sp-grid {
+  grid-template-columns: 1fr 1fr;
+}
+
+.sp-onboard-card {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 26px 28px;
+}
+
+@media (max-width: 1200px) {
+  .aura-action-tile {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
