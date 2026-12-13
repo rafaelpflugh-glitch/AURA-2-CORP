@@ -90,6 +90,7 @@ from services.knowledge_base import (
 )
 from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
+from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.radar import get_radar_snapshot, toggle_radar_item
 from services.usage_tracker import get_usage_summary, reset_usage
@@ -196,7 +197,8 @@ _PUBLIC_API_PATHS = {
 async def auth_and_cache_middleware(request: Request, call_next):
     path = request.url.path
     if is_auth_enabled() and path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
-        if not is_request_authenticated(request):
+        mobile_tok = request.headers.get("x-mobile-token") or request.query_params.get("t")
+        if not is_request_authenticated(request) and not verify_mobile_token(mobile_tok):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Autenticação necessária.", "auth_required": True},
@@ -208,7 +210,7 @@ async def auth_and_cache_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
-    if path in {"/", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
+    if path in {"/", "/mobile", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     if path == "/sw.js":
         response.headers["Service-Worker-Allowed"] = "/"
@@ -496,6 +498,23 @@ async def api_lenses() -> list[dict[str, str]]:
     ]
 
 
+@app.get("/mobile")
+async def serve_mobile(request: Request, t: str = "") -> FileResponse:
+    """Rota dedicada mobile-first (1 mão / thumb-zone) pareada via QR Code com token de sessão."""
+    resp = FileResponse(str(STATIC_DIR / "mobile.html"))
+    if t and verify_mobile_token(t):
+        if is_auth_enabled():
+            resp.set_cookie(
+                key=SESSION_COOKIE_NAME,
+                value=create_session_token(),
+                httponly=True,
+                samesite="lax",
+                secure=is_https_request(request),
+                max_age=SESSION_TTL_SECONDS,
+            )
+    return resp
+
+
 @app.get("/api/network/mobile")
 async def api_mobile_connect(request: Request) -> dict[str, Any]:
     public_url = os.getenv("AURA_PUBLIC_URL", "").strip().rstrip("/")
@@ -506,35 +525,47 @@ async def api_mobile_connect(request: Request) -> dict[str, Any]:
     http_port = RUNTIME_NETWORK.get("http_port", 8790)
 
     if public_url:
-        url = public_url
+        base_url = public_url
         protocol = "https" if public_url.startswith("https://") else "http"
     elif server_mode:
         proto = "https" if is_https_request(request) else request.url.scheme
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or f"{lan_ip}:{http_port}"
-        url = f"{proto}://{host}".rstrip("/")
+        base_url = f"{proto}://{host}".rstrip("/")
         protocol = proto
     elif https_port:
-        url = f"https://{lan_ip}:{https_port}"
+        base_url = f"https://{lan_ip}:{https_port}"
         protocol = "https"
     else:
-        url = f"http://{lan_ip}:{http_port}"
+        base_url = f"http://{lan_ip}:{http_port}"
         protocol = "http"
+
+    tok_info = get_or_create_mobile_token()
+    mobile_url = f"{base_url}/mobile?t={tok_info['token']}"
 
     qr_svg = ""
     try:
-        qr_svg = make_qr_svg(url)
+        qr_svg = make_qr_svg(mobile_url)
     except Exception:
         qr_svg = ""
 
     return {
         "lan_ip": lan_ip,
-        "url": url,
+        "url": mobile_url,
+        "base_url": base_url,
         "protocol": protocol,
         "https_port": https_port,
         "http_port": http_port,
+        "token_ttl_hours": tok_info["ttl_hours"],
         "server_mode": server_mode or bool(public_url),
         "qr_svg": qr_svg,
     }
+
+
+@app.post("/api/network/mobile/rotate")
+async def api_mobile_rotate(request: Request) -> dict[str, Any]:
+    """Revoga o QR Code anterior e gera um novo token de pareamento móvel."""
+    rotate_mobile_token()
+    return await api_mobile_connect(request)
 
 
 # ─── Configurações & Provedores ──────────────────────────────────────────────

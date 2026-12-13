@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#080a0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AURA Mobile" />
+  <title>AURA Mobile · Grupo CPA</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/static/mobile.css?v=1" />
+</head>
+<body>
+  <div class="mob-app">
+    <!-- Cabeçalho compacto -->
+    <header class="mob-header">
+      <div class="mob-brand">
+        <img src="/static/cpa-logo.png" alt="CPA" class="mob-logo" onerror="this.style.display='none'" />
+        <div>
+          <div class="mob-title">AURA Mobile</div>
+          <div class="mob-sub" id="mobNetStatus">Online · Conectado ao PC</div>
+        </div>
+      </div>
+      <div class="mob-header-right">
+        <span class="mob-queue-pill hidden" id="mobQueueBadge">0 na fila</span>
+        <button type="button" class="mob-icon-btn" id="btnMobNewMeeting" title="Nova reunião" aria-label="Nova reunião">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ABA 1: SALA (Mesa da Reunião — Zona do Polegar) -->
+    <main class="mob-view active" id="mobViewSala">
+      <div class="mob-meeting-bar">
+        <select id="mobMeetingSelect" class="mob-select" aria-label="Reunião atual"></select>
+        <span class="mob-wake-pill hidden" id="mobWakePill">Tela acesa</span>
+      </div>
+
+      <div class="mob-live-strip" id="mobLiveStrip">
+        <div class="mob-live-info">
+          <span class="mob-rec-dot" id="mobRecDot"></span>
+          <span class="mob-timer" id="mobTimer">00:00</span>
+          <div class="mob-vu"><div class="mob-vu-fill" id="mobVuFill"></div></div>
+        </div>
+        <span class="mob-live-state" id="mobLiveState">Pronto na mesa</span>
+      </div>
+
+      <div class="mob-feed" id="mobTranscriptFeed"></div>
+
+      <!-- Zona do Polegar (controles fáceis com 1 mão) -->
+      <section class="mob-thumb-dock">
+        <div class="mob-secondary-row">
+          <button type="button" class="mob-sec-btn" id="btnMobMark">★ Marcar</button>
+          <label class="mob-sec-btn" for="mobCameraInput">📷 Foto → PC</label>
+          <input type="file" id="mobCameraInput" accept="image/*" capture="environment" hidden />
+          <button type="button" class="mob-sec-btn" id="btnMobGenMinutes">📄 Gerar Ata</button>
+        </div>
+
+        <button type="button" class="mob-record-btn" id="btnMobRecord">
+          <span class="mob-record-dot"></span>
+          <span id="mobRecordLabel">Iniciar Gravação na Sala</span>
+        </button>
+      </section>
+    </main>
+
+    <!-- ABA 2: AGENDA -->
+    <main class="mob-view" id="mobViewAgenda">
+      <form class="mob-agenda-form" id="mobAgendaForm">
+        <input type="text" id="mobAgendaInput" class="mob-input" placeholder="Fale ou digite: ex. reunião amanhã 10h…" autocomplete="off" />
+        <button type="submit" class="mob-send-btn" id="btnMobAgendaSend">Agendar</button>
+      </form>
+      <div class="mob-scroll" id="mobAgendaList"></div>
+    </main>
+
+    <!-- ABA 3: ATAS -->
+    <main class="mob-view" id="mobViewAtas">
+      <div class="mob-atas-list" id="mobAtasList"></div>
+      <div class="mob-ata-reader hidden" id="mobAtaReader">
+        <div class="mob-reader-head">
+          <button type="button" class="mob-sec-btn" id="btnMobAtaBack">← Voltar</button>
+          <div class="mob-reader-actions">
+            <button type="button" class="mob-sec-btn" id="btnMobAtaSpeak">🔊 Ouvir</button>
+            <button type="button" class="mob-sec-btn" id="btnMobAtaShare">Compartilhar</button>
+          </div>
+        </div>
+        <div class="mob-reader-body" id="mobAtaContent"></div>
+      </div>
+    </main>
+
+    <!-- Navegação Inferior (3 Abas Limpas na Zona do Polegar) -->
+    <nav class="mob-tabbar" role="tablist">
+      <button type="button" class="mob-tab active" data-mob-tab="sala">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        <span>Sala</span>
+      </button>
+      <button type="button" class="mob-tab" data-mob-tab="agenda">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>Agenda</span>
+      </button>
+      <button type="button" class="mob-tab" data-mob-tab="atas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        <span>Atas</span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="mob-toast-stack" id="mobToasts"></div>
+  <script src="/static/mobile.js?v=1"></script>
+</body>
+</html>

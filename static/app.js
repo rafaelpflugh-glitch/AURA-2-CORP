@@ -5229,6 +5229,16 @@ function bindEvents() {
 
   $("btnOpenMobile").addEventListener("click", openMobileModal);
   $("btnCloseMobile").addEventListener("click", () => $("mobileModal").classList.add("hidden"));
+  $("btnRotateMobileQr")?.addEventListener("click", async () => {
+    try {
+      const info = await api("/api/network/mobile/rotate", { method: "POST" });
+      $("mobileQrContainer").innerHTML = info.qr_svg || "<p>QR indisponível</p>";
+      $("mobileUrlText").textContent = info.url;
+      toast("Novo QR Code gerado (token anterior revogado).", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 
   // Navegação & Agenda
   $("navMeetings").addEventListener("click", () => switchMainView("meetings"));
