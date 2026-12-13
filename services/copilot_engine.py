@@ -515,13 +515,13 @@ ESTRUTURA EXATA EM MARKDOWN:
 ## Resumo Executivo
 (1 parágrafo direto)
 ## Resoluções & Decisões
-(bullets objetivos com status e responsável)
+(bullets objetivos com status, responsável e, quando houver na transcrição, o marcador `[MM:SS]` clicável do momento exato)
 ## Ideias & Possibilidades
 (bullets destacando ideias da sala e 2 oportunidades/pilotos recomendados)
 ## Pontos de Atenção
 (riscos, LGPD ou bloqueios)
 ## Plano de Ação
-(tabela Markdown: | Ação | Responsável | Prazo | Prioridade |)"""
+(tabela Markdown: | Ação | Responsável | Prazo | Prioridade | Ref. | — coloque `[MM:SS]` em Ref. quando disponível)"""
 
     raw_md = await provider.generate_text(
         prompt=prompt,
@@ -811,7 +811,7 @@ TRANSCRIÇÃO:
 
 Formate em Markdown limpo contendo:
 1. Breve legenda (R = Executa, A = Aprova/Responde, C = Consultado, I = Informado)
-2. Uma tabela Markdown clara com colunas: `Etapa / Atividade | Setor / Papel 1 | Setor / Papel 2 | ...`
+2. Uma tabela Markdown clara com colunas: `Etapa / Atividade | Setor / Papel 1 | Setor / Papel 2 | ...` (inclua `[MM:SS]` ao lado da atividade quando houver timestamp na transcrição)
 3. Lista objetiva de lacunas encontradas (atividades que hoje estão sem dono claro) e recomendação prática de formalização."""
 
         md = await provider.generate_text(

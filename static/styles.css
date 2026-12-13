@@ -4561,3 +4561,113 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-
   background: var(--ok-soft);
   color: var(--ok-text);
 }
+
+
+/* ─── Fase 3: Identificação em 3 Camadas, Clipe 3s & Timestamps Clicáveis (v28) ─── */
+.spk-layer-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+}
+.spk-layer-badge.layer-mic {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+.spk-layer-badge.layer-vp {
+  background: var(--ok-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--ok-text);
+}
+.spk-layer-badge.layer-visitor {
+  background: var(--warn-soft);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--warn-text);
+}
+
+.clip-play-btn {
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.clip-play-btn:hover {
+  background: var(--brand-grad);
+  border-color: transparent;
+  color: #ffffff;
+}
+.clip-play-btn.playing {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #ffffff;
+}
+
+.ts-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 6px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: all 0.14s ease;
+}
+.ts-jump-btn:hover {
+  background: var(--brand-grad);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.transcript-row.ts-flash {
+  background: rgba(56, 189, 248, 0.14);
+  border-left: 3px solid var(--brand);
+  padding-left: 12px;
+  border-radius: 8px;
+  transition: background 0.4s ease;
+}
+
+.vp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.vp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-recess);
+  border: 1px solid var(--border);
+}
+
+.vp-row-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vp-row-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}

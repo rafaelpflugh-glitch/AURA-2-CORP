@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <link rel="stylesheet" href="/static/styles.css?v=28" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -997,6 +997,34 @@
               <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
             </label>
           </div>
+
+          <!-- Fase 3: Identificação de Falantes · Perfis Vocais Locais (Opt-in LGPD) -->
+          <div class="cfg-group">
+            <div class="cfg-title">Identificação de Falantes · Perfis Vocais Locais (Opt-in LGPD)</div>
+            <p class="meta-subtle" style="margin:0 0 10px;">
+              Reconhece automaticamente quem fala no áudio do PC usando biometria 100% local (<code>data/voiceprints.json</code> — nunca enviada à nuvem). Visitantes recebem clipe de 3s para renomear em 1 clique.
+            </p>
+            <div class="grid-2">
+              <label class="field">
+                <span>Nome do participante</span>
+                <input type="text" id="vpEnrollName" placeholder="Ex.: João Silva" />
+              </label>
+              <label class="field">
+                <span>Setor / Cargo (opcional)</span>
+                <input type="text" id="vpEnrollRole" placeholder="Ex.: Diretoria / TI" />
+              </label>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="vpConsentChk" />
+              <span>Confirmo que o participante autorizou expressamente o registro local de sua voz (LGPD — pode ser removido a qualquer momento).</span>
+            </label>
+            <div class="inline-actions" style="margin-top:6px;">
+              <button type="button" class="btn btn-primary" id="btnRecordVoiceprint">🎙 Gravar amostra (15s)</button>
+              <div class="vu-track" style="max-width:140px;"><div class="vu-fill" id="vpRecProgress"></div></div>
+              <span class="meta-subtle" id="vpEnrollStatus">Fale normalmente durante a gravação.</span>
+            </div>
+            <div class="vp-list" id="voiceprintsList"></div>
+          </div>
         </div>
       </div>
 
@@ -1358,6 +1386,6 @@
 
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=27"></script>
+  <script src="/static/app.js?v=28"></script>
 </body>
 </html>

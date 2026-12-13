@@ -123,7 +123,8 @@ function renderMarkdown(md) {
     t
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>");
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\[(\d{2}:\d{2})\]/g, '<button type="button" class="ts-jump-btn" data-jump-ts="$1" title="Ir para este momento na transcrição">$1</button>');
 
   const closeBlocks = () => {
     if (inList) { html += "</ul>"; inList = false; }
@@ -908,21 +909,40 @@ function renderTranscript(segments) {
     : segments;
 
   feed.innerHTML = visible
-    .map(
-      (s) => `
-      <div class="transcript-row ${s.source === "marker" ? "is-highlight" : ""}" data-seg-id="${escapeHtml(s.id)}">
+    .map((s) => {
+      const layer = s.match_layer || "";
+      let layerBadge = "";
+      if (layer === "channel_mic" || s.channel === "mic") {
+        layerBadge = `<span class="spk-layer-badge layer-mic" title="Identificado pelo seu canal de microfone">Mic</span>`;
+      } else if (layer === "voiceprint_local") {
+        const pct = s.confidence ? ` ${Math.round(s.confidence * 100)}%` : "";
+        layerBadge = `<span class="spk-layer-badge layer-vp" title="Reconhecido localmente por perfil vocal LGPD">Voz ✓${pct}</span>`;
+      } else if (layer === "visitor_cluster" || layer === "visitor_new" || s.channel === "system") {
+        layerBadge = `<span class="spk-layer-badge layer-visitor" title="Áudio do PC · clique no nome para renomear">PC</span>`;
+      }
+      const tsLabel = s.offset_mmss ? `[${s.offset_mmss}]` : (s.time || "");
+      const clipBtn = s.clip_file
+        ? `<button type="button" class="clip-play-btn" data-play-clip="${escapeHtml(s.clip_file)}" title="Ouvir 3 segundos desta voz para identificar e renomear">▶ 3s</button>`
+        : "";
+      return `
+      <div class="transcript-row ${s.source === "marker" ? "is-highlight" : ""}" data-seg-id="${escapeHtml(s.id)}" data-offset-mmss="${escapeHtml(s.offset_mmss || "")}" data-offset-sec="${s.offset_sec ?? ""}">
         <div class="transcript-meta">
-          <button class="speaker-btn" data-speaker="${escapeHtml(s.speaker || "Sala")}" title="Clique para renomear este participante">${escapeHtml(s.speaker || "Sala")}</button>
-          <span>${escapeHtml(s.time || "")}</span>
+          <button class="speaker-btn" data-speaker="${escapeHtml(s.speaker || "Sala")}" title="Clique para renomear este participante em toda a reunião">${escapeHtml(s.speaker || "Sala")}</button>
+          ${layerBadge}
+          <span>${escapeHtml(tsLabel)}</span>
+          ${clipBtn}
           <button class="seg-del-btn" data-del-seg="${escapeHtml(s.id)}" title="Remover fala">✕</button>
         </div>
         <div class="transcript-body">${escapeHtml(s.text)}</div>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 
   feed.querySelectorAll(".speaker-btn").forEach((btn) => {
     btn.addEventListener("click", () => handleRenameSpeaker(btn.dataset.speaker));
+  });
+  feed.querySelectorAll(".clip-play-btn").forEach((btn) => {
+    btn.addEventListener("click", () => playSegmentClip(btn.dataset.playClip, btn));
   });
   feed.querySelectorAll(".seg-del-btn").forEach((btn) => {
     btn.addEventListener("click", () => handleDeleteSegment(btn.dataset.delSeg));
@@ -1751,6 +1771,9 @@ function createChannelVadCapture(audioCtx, mediaStream, channelName, onFlushWav)
 
 function enqueueChunkTranscription(meetingId, wavBlob, channelName) {
   if (!meetingId || !wavBlob || wavBlob.size < 600) return;
+  const elapsedSec = state.liveRecStartedAt
+    ? Math.max(0, (Date.now() - state.liveRecStartedAt) / 1000 - 2.0)
+    : -1;
   state.chunkUploadQueue = state.chunkUploadQueue
     .then(async () => {
       if (!state.currentMeeting || state.currentMeeting.id !== meetingId) return;
@@ -1758,6 +1781,7 @@ function enqueueChunkTranscription(meetingId, wavBlob, channelName) {
       form.append("file", wavBlob, `chunk_${channelName}.wav`);
       form.append("channel", channelName);
       form.append("previous_tail", state.channelTails[channelName] || "");
+      if (elapsedSec >= 0) form.append("offset_sec", elapsedSec.toFixed(1));
 
       const ib = $("interimBox");
       const it = $("interimText");
@@ -3080,6 +3104,242 @@ async function testTtsVoiceFromModal() {
   if (status) status.textContent = `Voz testada (${voice.replace("pt-BR-", "")} · ${speed.toFixed(2).replace(/0$/, "")}x).`;
 }
 
+// ─── Fase 3: Clipe 3s de Visitantes, Timestamps Clicáveis & Perfis Vocais LGPD ─
+
+let activeClipAudio = null;
+let activeClipBtn = null;
+
+function stopSegmentClip() {
+  if (activeClipAudio) {
+    try { activeClipAudio.pause(); activeClipAudio.src = ""; } catch (_) {}
+    activeClipAudio = null;
+  }
+  if (activeClipBtn) {
+    activeClipBtn.classList.remove("playing");
+    activeClipBtn.textContent = "▶ 3s";
+    activeClipBtn = null;
+  }
+}
+
+function playSegmentClip(clipFile, btnEl) {
+  const wasSame = activeClipBtn === btnEl;
+  stopSegmentClip();
+  if (wasSame || !clipFile || !state.currentMeeting) return;
+  const url = `/api/meetings/${encodeURIComponent(state.currentMeeting.id)}/clips/${encodeURIComponent(clipFile)}`;
+  const audio = new Audio(url);
+  activeClipAudio = audio;
+  activeClipBtn = btnEl;
+  if (btnEl) {
+    btnEl.classList.add("playing");
+    btnEl.textContent = "■ 3s";
+  }
+  audio.onended = stopSegmentClip;
+  audio.onerror = () => {
+    stopSegmentClip();
+    toast("Clipe de áudio indisponível.", "error");
+  };
+  audio.play().catch(() => stopSegmentClip());
+}
+
+function parseMmssToSec(mmss) {
+  const m = String(mmss || "").match(/^(\d{2}):(\d{2})$/);
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : -1;
+}
+
+function jumpToTranscriptTimestamp(mmss) {
+  if (!state.currentMeeting || !mmss) return;
+  if (state.transcriptFilter) {
+    state.transcriptFilter = "";
+    if ($("transcriptFilter")) $("transcriptFilter").value = "";
+    renderTranscript(state.currentMeeting.transcript || []);
+  }
+  switchLeftTab("transcript");
+  const rows = Array.from(document.querySelectorAll("#transcriptFeed .transcript-row"));
+  if (!rows.length) return;
+
+  let target = rows.find((r) => r.dataset.offsetMmss === mmss);
+  if (!target) {
+    const targetSec = parseMmssToSec(mmss);
+    if (targetSec >= 0) {
+      let bestDiff = Infinity;
+      for (const r of rows) {
+        const s = parseFloat(r.dataset.offsetSec);
+        if (Number.isNaN(s)) continue;
+        const diff = Math.abs(s - targetSec);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          target = r;
+        }
+      }
+    }
+  }
+  if (!target) target = rows[0];
+
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("ts-flash");
+  void target.offsetWidth;
+  target.classList.add("ts-flash");
+  setTimeout(() => target.classList.remove("ts-flash"), 2600);
+}
+
+const vpRecorder = {
+  active: false,
+  audioCtx: null,
+  stream: null,
+  processor: null,
+  chunks: [],
+  timer: null,
+  startedAt: 0,
+};
+
+async function refreshVoiceprintsList() {
+  const host = $("voiceprintsList");
+  if (!host) return;
+  try {
+    const res = await api("/api/voiceprints");
+    const items = res.voiceprints || [];
+    if (!items.length) {
+      host.innerHTML = `<div class="meta-subtle" style="padding:4px 0;">Nenhum perfil vocal cadastrado ainda. O cadastro é 100% opcional (opt-in LGPD).</div>`;
+      return;
+    }
+    host.innerHTML = items
+      .map((vp) => {
+        const dt = (vp.consent_at || "").slice(0, 10).split("-").reverse().join("/");
+        return `
+        <div class="vp-row">
+          <div>
+            <div class="vp-row-name">${escapeHtml(vp.name)}${vp.role ? ` <span class="meta-subtle">· ${escapeHtml(vp.role)}</span>` : ""}</div>
+            <div class="vp-row-meta">Consentimento LGPD em ${escapeHtml(dt || "hoje")} · ${Number(vp.sample_seconds || 0).toFixed(1)}s · Local</div>
+          </div>
+          <button type="button" class="btn-link" data-del-vp="${escapeHtml(vp.id)}">Remover (LGPD)</button>
+        </div>`;
+      })
+      .join("");
+    host.querySelectorAll("[data-del-vp]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm("Remover permanentemente este perfil vocal local (LGPD)?")) return;
+        await api(`/api/voiceprints/${encodeURIComponent(btn.dataset.delVp)}`, { method: "DELETE" });
+        await refreshVoiceprintsList();
+        toast("Perfil vocal removido localmente.", "info");
+      });
+    });
+  } catch (_) {}
+}
+
+async function finishVoiceprintRecording(saveNow) {
+  if (!vpRecorder.active) return;
+  vpRecorder.active = false;
+  clearInterval(vpRecorder.timer);
+  vpRecorder.timer = null;
+
+  const btn = $("btnRecordVoiceprint");
+  const status = $("vpEnrollStatus");
+  const bar = $("vpRecProgress");
+
+  const captured = vpRecorder.chunks;
+  vpRecorder.chunks = [];
+  if (vpRecorder.processor) { try { vpRecorder.processor.disconnect(); } catch (_) {} vpRecorder.processor = null; }
+  if (vpRecorder.audioCtx) { try { vpRecorder.audioCtx.close(); } catch (_) {} vpRecorder.audioCtx = null; }
+  if (vpRecorder.stream) { vpRecorder.stream.getTracks().forEach((t) => t.stop()); vpRecorder.stream = null; }
+
+  if (btn) btn.textContent = "🎙 Gravar amostra (15s)";
+  if (bar) bar.style.width = "0%";
+
+  if (!saveNow || !captured.length) {
+    if (status) status.textContent = "Gravação cancelada.";
+    return;
+  }
+
+  const pcm = concatInt16Arrays(captured);
+  const wavBlob = encodeWav16kMono(pcm);
+  const name = ($("vpEnrollName")?.value || "").trim();
+  const role = ($("vpEnrollRole")?.value || "").trim();
+  const consent = Boolean($("vpConsentChk")?.checked);
+
+  if (status) status.textContent = "Extraindo assinatura vocal local…";
+  try {
+    const fd = new FormData();
+    fd.append("name", name);
+    fd.append("role", role);
+    fd.append("consent_given", consent ? "true" : "false");
+    fd.append("file", wavBlob, "voiceprint_15s.wav");
+    const res = await api("/api/voiceprints/enroll", { method: "POST", body: fd });
+    if ($("vpEnrollName")) $("vpEnrollName").value = "";
+    if ($("vpEnrollRole")) $("vpEnrollRole").value = "";
+    if ($("vpConsentChk")) $("vpConsentChk").checked = false;
+    await refreshVoiceprintsList();
+    if (status) status.textContent = `Perfil "${res.voiceprint.name}" salvo localmente!`;
+    toast(`Perfil vocal "${res.voiceprint.name}" cadastrado localmente (LGPD).`, "success");
+  } catch (err) {
+    if (status) status.textContent = err.message;
+    toast(err.message, "error");
+  }
+}
+
+async function toggleVoiceprintRecording() {
+  if (vpRecorder.active) {
+    const elapsed = (Date.now() - vpRecorder.startedAt) / 1000;
+    await finishVoiceprintRecording(elapsed >= 3.0);
+    return;
+  }
+
+  const name = ($("vpEnrollName")?.value || "").trim();
+  const consent = Boolean($("vpConsentChk")?.checked);
+  if (!name) {
+    toast("Informe o nome do participante antes de gravar.", "error");
+    return;
+  }
+  if (!consent) {
+    toast("Marque o consentimento LGPD antes de cadastrar a voz.", "error");
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    src.connect(proc);
+    proc.connect(silent);
+    silent.connect(ctx.destination);
+
+    vpRecorder.active = true;
+    vpRecorder.stream = stream;
+    vpRecorder.audioCtx = ctx;
+    vpRecorder.processor = proc;
+    vpRecorder.chunks = [];
+    vpRecorder.startedAt = Date.now();
+
+    proc.onaudioprocess = (e) => {
+      if (!vpRecorder.active) return;
+      const pcmBuf = downsampleTo16kPCM(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+      vpRecorder.chunks.push(new Int16Array(pcmBuf));
+    };
+
+    const btn = $("btnRecordVoiceprint");
+    const status = $("vpEnrollStatus");
+    const bar = $("vpRecProgress");
+    if (btn) btn.textContent = "■ Concluir gravação";
+
+    vpRecorder.timer = setInterval(() => {
+      const elapsed = (Date.now() - vpRecorder.startedAt) / 1000;
+      const rem = Math.max(0, Math.ceil(15 - elapsed));
+      if (bar) bar.style.width = `${Math.min(100, Math.round((elapsed / 15) * 100))}%`;
+      if (status) status.textContent = `Gravando voz local… ${rem}s restantes`;
+      if (elapsed >= 15) {
+        finishVoiceprintRecording(true);
+      }
+    }, 200);
+  } catch (err) {
+    toast("Permita o acesso ao microfone para gravar a amostra vocal.", "error");
+  }
+}
+
 // ─── Modais (Minha AURA / Preferências, Celular QR Code, Reprocessar) ───────
 
 let prefDraftLenses = [];
@@ -3341,6 +3601,7 @@ async function openSettingsModal() {
   $("testConnStatus").textContent = "";
 
   $("settingsModal").classList.remove("hidden");
+  refreshVoiceprintsList();
 }
 
 function buildPreferencesPayload() {
@@ -4920,6 +5181,16 @@ function bindEvents() {
     if ($("prefTtsSpeedLabel")) $("prefTtsSpeedLabel").textContent = `${v.toFixed(2).replace(/0$/, "")}x`;
   });
   $("btnTestTtsVoice")?.addEventListener("click", testTtsVoiceFromModal);
+  $("btnRecordVoiceprint")?.addEventListener("click", toggleVoiceprintRecording);
+
+  // Delegação global para timestamps clicáveis [MM:SS] na Ata, RACI e Notas
+  document.addEventListener("click", (e) => {
+    const tsBtn = e.target.closest?.(".ts-jump-btn");
+    if (tsBtn && tsBtn.dataset.jumpTs) {
+      e.preventDefault();
+      jumpToTranscriptTimestamp(tsBtn.dataset.jumpTs);
+    }
+  });
   $("btnAddLens")?.addEventListener("click", () => {
     collectLensesFromDom();
     prefDraftLenses.push({

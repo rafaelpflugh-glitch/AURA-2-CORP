@@ -33,6 +33,15 @@ from services.tts_engine import (
     split_sentences,
     synthesize_speech,
 )
+from services.voiceprints import (
+    delete_voiceprint,
+    enroll_voiceprint,
+    format_offset_mmss,
+    get_segment_clip_path,
+    identify_speaker_3_layers,
+    list_voiceprints_public,
+    save_segment_clip_wav,
+)
 from services.preferences import (
     AI_PRESETS,
     apply_preset_to_preferences,
@@ -736,6 +745,44 @@ async def api_tts_test(payload: dict[str, Any] | None = None) -> Response:
     return await api_tts_synthesize(req)
 
 
+# ─── Perfis Vocais Locais (Identificação em 3 Camadas · Opt-in LGPD) ─────────
+
+
+@app.get("/api/voiceprints")
+async def api_list_voiceprints() -> dict[str, Any]:
+    return {"voiceprints": list_voiceprints_public()}
+
+
+@app.post("/api/voiceprints/enroll")
+async def api_enroll_voiceprint(
+    name: str = Form(...),
+    role: str = Form(""),
+    consent_given: str = Form("false"),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    consent_ok = str(consent_given).strip().lower() in ("1", "true", "yes", "sim", "on")
+    content = await file.read()
+    try:
+        profile = enroll_voiceprint(
+            name=name,
+            role=role,
+            wav_bytes=content,
+            consent_given=consent_ok,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao cadastrar voz local: {exc}") from exc
+    return {"enrolled": True, "voiceprint": profile}
+
+
+@app.delete("/api/voiceprints/{vp_id}")
+async def api_delete_voiceprint(vp_id: str) -> dict[str, Any]:
+    if not delete_voiceprint(vp_id):
+        raise HTTPException(status_code=404, detail="Perfil vocal não encontrado.")
+    return {"deleted": True, "id": vp_id}
+
+
 @app.get("/api/providers/models")
 async def api_list_models() -> dict[str, Any]:
     cfg = load_config()
@@ -903,14 +950,35 @@ def _append_segment(
     text: str,
     speaker: str = "Sala",
     source: str = "live",
+    *,
+    seg_id: str | None = None,
+    channel: str = "",
+    offset_sec: float | None = None,
+    confidence: float | None = None,
+    voiceprint_id: str = "",
+    match_layer: str = "",
+    clip_file: str = "",
 ) -> dict[str, Any]:
-    seg = {
-        "id": uuid.uuid4().hex[:8],
+    seg: dict[str, Any] = {
+        "id": seg_id or uuid.uuid4().hex[:8],
         "time": datetime.now().strftime("%H:%M:%S"),
         "speaker": speaker.strip() or "Sala",
         "text": text.strip(),
         "source": source,
     }
+    if channel:
+        seg["channel"] = channel
+    if offset_sec is not None and offset_sec >= 0:
+        seg["offset_sec"] = round(float(offset_sec), 1)
+        seg["offset_mmss"] = format_offset_mmss(offset_sec)
+    if confidence is not None:
+        seg["confidence"] = round(float(confidence), 3)
+    if voiceprint_id:
+        seg["voiceprint_id"] = voiceprint_id
+    if match_layer:
+        seg["match_layer"] = match_layer
+    if clip_file:
+        seg["clip_file"] = clip_file
     meeting.setdefault("transcript", []).append(seg)
     save_meeting(meeting)
     return seg
@@ -1004,8 +1072,9 @@ async def api_transcribe_chunk(
     file: UploadFile = File(...),
     channel: str = Form("mic"),
     previous_tail: str = Form(""),
+    offset_sec: float = Form(-1.0),
 ) -> dict[str, Any]:
-    """Recebe chunk 16 kHz mono WAV (com VAD e overlap de 1,5 s) e transcreve via Slot STT (Groq Whisper / fallback)."""
+    """Recebe chunk 16 kHz mono WAV (VAD + overlap 1,5 s), identifica falante em 3 camadas e transcreve via Slot STT."""
     meeting = load_meeting(meeting_id)
     if not meeting:
         raise HTTPException(status_code=404, detail="Reunião não encontrada.")
@@ -1025,12 +1094,15 @@ async def api_transcribe_chunk(
     provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
 
     ch = (channel or "mic").strip().lower()
-    if ch == "mic":
-        default_speaker = (prefs.identity.user_name or "").strip() or "Você (Mic)"
-    elif ch == "system":
-        default_speaker = "Participante (PC)"
-    else:
-        default_speaker = "Sala"
+    # Identificação em 3 camadas (100% local, zero biometria na nuvem)
+    speaker_info = await asyncio.to_thread(
+        identify_speaker_3_layers,
+        wav_bytes=content if suffix == ".wav" else b"",
+        channel=ch,
+        meeting_id=meeting_id,
+        user_name=prefs.identity.user_name,
+    )
+    default_speaker = speaker_info["speaker"]
 
     # Cauda recente para guiar o Whisper e deduplicar overlap de 1,5 s
     tail = (previous_tail or "").strip()
@@ -1063,13 +1135,39 @@ async def api_transcribe_chunk(
     if not cleaned or len(cleaned) < 2:
         return {"skipped": True, "reason": "empty_after_clean"}
 
-    seg = _append_segment(meeting, text=cleaned, speaker=default_speaker, source=f"live_{ch}")
+    seg_id = uuid.uuid4().hex[:8]
+    clip_file = ""
+    if speaker_info.get("save_clip") and suffix == ".wav":
+        clip_file = await asyncio.to_thread(save_segment_clip_wav, meeting_id, seg_id, content)
+
+    seg = _append_segment(
+        meeting,
+        text=cleaned,
+        speaker=default_speaker,
+        source=f"live_{ch}",
+        seg_id=seg_id,
+        channel=ch,
+        offset_sec=offset_sec if offset_sec >= 0 else None,
+        confidence=speaker_info.get("confidence"),
+        voiceprint_id=speaker_info.get("voiceprint_id", ""),
+        match_layer=speaker_info.get("match_layer", ""),
+        clip_file=clip_file,
+    )
     return {
         "skipped": False,
         "segment": seg,
         "text": cleaned,
         "provider": getattr(provider, "last_provider_used", provider.name),
     }
+
+
+@app.get("/api/meetings/{meeting_id}/clips/{clip_name}")
+async def api_get_segment_clip(meeting_id: str, clip_name: str) -> FileResponse:
+    """Serve clipe curto de 3 segundos de um visitante para identificação e renomeação em 1 clique."""
+    clip_path = get_segment_clip_path(meeting_id, clip_name)
+    if not clip_path:
+        raise HTTPException(status_code=404, detail="Clipe de áudio não encontrado.")
+    return FileResponse(str(clip_path), media_type="audio/wav", filename=clip_name)
 
 
 @app.websocket("/ws/live-transcribe/{meeting_id}")
