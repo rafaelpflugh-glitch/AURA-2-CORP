@@ -134,10 +134,13 @@ class RoutedAIProvider(AIProvider):
         if p == "groq":
             if not keys.groq_api_key:
                 return None
+            chosen_groq = model or "openai/gpt-oss-120b"
+            if chosen_groq in ("llama-3.3-70b-versatile", "llama3-70b-8192"):
+                chosen_groq = "openai/gpt-oss-120b"
             prov = OpenAICompatProvider(
                 base_url=GROQ_BASE_URL,
                 api_key=keys.groq_api_key,
-                model=model or "llama-3.3-70b-versatile",
+                model=chosen_groq,
             )
             prov.name = f"groq:{prov.model}"
             return prov
@@ -220,16 +223,19 @@ class RoutedAIProvider(AIProvider):
             _add("gemini", "gemini-3.8-flash", True)
             _add("gemini_flash_lite", "gemini-3.5-flash-lite", False)
             _add("gemini", "gemini-2.5-flash", True)
-            _add("groq", "llama-3.3-70b-versatile", False)
+            _add("groq", "openai/gpt-oss-120b", False)
+            _add("groq", "qwen/qwen3.8-27b", False)
             _add("claude", self.cfg.claude_model, True)
             _add("openrouter", "meta-llama/llama-3.3-70b-instruct:free", False)
             _add("openai", "gpt-4.1-mini", True)
         else:
             _add(self.prefs.ai.fast_llm, self.prefs.ai.fast_model, False)
             # Fallbacks resilientes para Fast LLM em caso de erro 429 / chave ausente / modelo indisponível
+            _add("groq", "openai/gpt-oss-120b", False)
+            _add("groq", "qwen/qwen3.8-27b", False)
+            _add("groq", "openai/gpt-oss-20b", False)
             _add("gemini_flash_lite", "gemini-3.5-flash-lite", False)
             _add("gemini", "gemini-2.5-flash", False)
-            _add("groq", "llama-3.3-70b-versatile", False)
             _add("gemini_hydrogen", "gemini-4-hydrogen", False)
             _add("openrouter", "meta-llama/llama-3.3-70b-instruct:free", False)
             _add("claude", "claude-3-5-haiku-latest", False)
@@ -382,9 +388,21 @@ async def test_single_provider(provider_id: str, cfg: AppConfig, prefs: AuraPref
     if pid == "groq":
         if not keys.groq_api_key:
             raise ValueError("Informe a Groq API Key (console.groq.com).")
-        prov = OpenAICompatProvider(base_url=GROQ_BASE_URL, api_key=keys.groq_api_key, model="llama-3.3-70b-versatile")
-        reply = await prov.generate_text("Responda apenas: OK", "Responda literalmente OK.")
-        return {"ok": True, "provider": "groq", "reply": reply[:40]}
+        candidates = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+        if p.ai.fast_llm == "groq" and p.ai.fast_model and p.ai.fast_model not in ("llama-3.3-70b-versatile", "llama3-70b-8192"):
+            candidates = [p.ai.fast_model] + [m for m in candidates if m != p.ai.fast_model]
+        last_err: Exception | None = None
+        for m in candidates:
+            try:
+                prov = OpenAICompatProvider(base_url=GROQ_BASE_URL, api_key=keys.groq_api_key, model=m)
+                reply = await prov.generate_text("Responda apenas: OK", "Responda literalmente OK.")
+                return {"ok": True, "provider": f"groq ({m})", "reply": reply[:40]}
+            except Exception as exc:
+                last_err = exc
+                if "404" in str(exc) or "model_not_found" in str(exc).lower() or "does not exist" in str(exc).lower():
+                    continue
+                raise
+        raise last_err or RuntimeError("Não foi possível conectar ao Groq.")
 
     if pid == "gemini":
         key = keys.gemini_api_key or cfg.gemini_api_key

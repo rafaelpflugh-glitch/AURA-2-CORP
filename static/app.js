@@ -2813,7 +2813,7 @@ function populatePreferencesFields(prefs) {
   if ($("prefSlotStt")) $("prefSlotStt").value = ai.stt_provider || "groq_whisper";
   if ($("prefSlotSttModel")) $("prefSlotSttModel").value = ai.stt_model || "whisper-large-v3-turbo";
   if ($("prefSlotFast")) $("prefSlotFast").value = ai.fast_llm || "groq";
-  if ($("prefSlotFastModel")) $("prefSlotFastModel").value = ai.fast_model || "llama-3.3-70b-versatile";
+  if ($("prefSlotFastModel")) $("prefSlotFastModel").value = ai.fast_model || "openai/gpt-oss-120b";
   if ($("prefSlotDeep")) $("prefSlotDeep").value = ai.deep_llm || "gemini_hydrogen";
   if ($("prefSlotDeepModel")) $("prefSlotDeepModel").value = ai.deep_model || "gemini-4-hydrogen";
   if ($("prefSlotDeepReasoning")) $("prefSlotDeepReasoning").value = ai.deep_reasoning || "high";
@@ -2959,7 +2959,7 @@ function buildPreferencesPayload() {
       stt_provider: $("prefSlotStt")?.value || "groq_whisper",
       stt_model: $("prefSlotSttModel")?.value.trim() || "whisper-large-v3-turbo",
       fast_llm: $("prefSlotFast")?.value || "groq",
-      fast_model: $("prefSlotFastModel")?.value.trim() || "llama-3.3-70b-versatile",
+      fast_model: $("prefSlotFastModel")?.value.trim() || "openai/gpt-oss-120b",
       deep_llm: $("prefSlotDeep")?.value || "gemini_hydrogen",
       deep_model: $("prefSlotDeepModel")?.value.trim() || "gemini-4-hydrogen",
       deep_reasoning: $("prefSlotDeepReasoning")?.value || "high",

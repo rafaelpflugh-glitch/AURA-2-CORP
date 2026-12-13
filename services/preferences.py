@@ -49,7 +49,7 @@ class AISlotsPreferences(BaseModel):
 
     # Slot 2 — Cérebro Rápido (Agenda Alt+A, comandos rápidos, triagem)
     fast_llm: str = Field(default="groq")  # groq | gemini_flash_lite | openai | claude | openrouter | ollama
-    fast_model: str = Field(default="llama-3.3-70b-versatile")
+    fast_model: str = Field(default="openai/gpt-oss-120b")
 
     # Slot 3 — Cérebro Pesado (Ata Executiva, Mermaid, RACI, reflexões, anexos)
     deep_llm: str = Field(default="gemini_hydrogen")  # gemini_hydrogen | gemini_neon_high | claude | openai | openrouter | ollama
@@ -143,7 +143,7 @@ AI_PRESETS: dict[str, dict[str, Any]] = {
             "stt_provider": "groq_whisper",
             "stt_model": "whisper-large-v3-turbo",
             "fast_llm": "groq",
-            "fast_model": "llama-3.3-70b-versatile",
+            "fast_model": "openai/gpt-oss-120b",
             "deep_llm": "gemini_hydrogen",
             "deep_model": "gemini-4-hydrogen",
             "deep_reasoning": "medium",
@@ -177,7 +177,7 @@ AI_PRESETS: dict[str, dict[str, Any]] = {
             "stt_provider": "groq_whisper",
             "stt_model": "whisper-large-v3-turbo",
             "fast_llm": "groq",
-            "fast_model": "llama-3.3-70b-versatile",
+            "fast_model": "openai/gpt-oss-120b",
             "deep_llm": "claude",
             "deep_model": "claude-sonnet-4-20250514",
             "deep_reasoning": "high",
@@ -243,6 +243,9 @@ def _apply_env_and_config_fallbacks(prefs: AuraPreferences, cfg: AppConfig) -> A
             prefs.keys.ollama_model = cfg.openai_compat_model or prefs.keys.ollama_model
     if not prefs.lenses:
         prefs.lenses = [LensItem(**x) for x in DEFAULT_LENSES]
+    # Migração automática de modelos Groq descontinuados (ex.: llama-3.3-70b-versatile → openai/gpt-oss-120b)
+    if prefs.ai.fast_llm == "groq" and prefs.ai.fast_model in ("llama-3.3-70b-versatile", "llama3-70b-8192", ""):
+        prefs.ai.fast_model = "openai/gpt-oss-120b"
     return prefs
 
 
