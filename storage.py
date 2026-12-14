@@ -338,7 +338,7 @@ def delete_transcript_segment(meeting: dict[str, Any], seg_id: str) -> bool:
 def format_transcript_text(meeting: dict[str, Any]) -> str:
     lines = []
     for seg in meeting.get("transcript", []):
-        t = seg.get("time", "")
+        t = seg.get("offset_mmss") or seg.get("time", "")
         spk = seg.get("speaker", "Participante")
         txt = seg.get("text", "").strip()
         if txt:

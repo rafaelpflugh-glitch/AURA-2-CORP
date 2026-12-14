@@ -1,31 +1,62 @@
-# AURA2 Corp — AURA Corporativo (Grupo CPA)
+# AURA 2 CORP — Assistente Executivo Corporativo (Grupo CPA) · v2.0
 
-Assistente executivo minimalista desenvolvido em **Python (FastAPI) + Interface Web sóbria** para o **Grupo CPA** — projetado para reuniões presenciais, online ou híbridas, organização de processos/qualidade e comandos naturais por voz e texto.
+Assistente executivo corporativo desenvolvido em **Python (FastAPI) + Interface Web PWA (Obsidian & Glass)** para o **Grupo CPA** — projetado para reuniões presenciais, online ou híbridas, atas executivas, organização de processos/qualidade, colaboração em sala (**AURA Meet**) e privacidade LGPD por padrão.
 
-## Recursos principais
-* **Escudo de Privacidade LGPD (`PrivacyShield`):** mascara automaticamente **CPF, CNPJ, e-mails, telefones, cartões, chaves de API e termos confidenciais personalizados** antes de enviar contexto à IA e restaura localmente na resposta. Inclui trava **`100% Local`** por reunião.
-* **5 Lentes Especializadas de Análise:**
-  * *Soluções Digitais & Negócios*
-  * *Qualidade & Processos CPA* (fluxogramas reais, gargalos, setores e responsabilidades)
-  * *Executiva & Diretoria* · *Comercial & Clientes* · *Geral*
-* **Agenda Integrada & Comandos Naturais por Voz/Texto (`Alt + A`):**
-  * Fale ou digite naturalmente (ex.: *"tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde"*) e a AURA cria automaticamente **agendamentos, lembretes e prazos** na Agenda;
-  * Mini-calendário mensal, botão **`Abrir sala`** nas reuniões agendadas e lembrete discreto no topo.
-* **Memória entre Reuniões & Anexos de Contexto:**
-  * Consulta automaticamente pendências abertas e decisões de reuniões anteriores (respeitando `100% Local`);
-  * Aceita anexar **PDF, planilhas `.xlsx`/`.csv`, `.md` e `.txt`** na pauta para cruzar dados durante a reunião.
-* **Ata Rápida (~4s) & Entregáveis em 1 Clique:**
-  * **Ata Executiva** editável inline, exportável em **`.md`** (pasta local/SharePoint) e **PDF limpo**;
-  * **Fluxograma Visual de Processo (Mermaid SVG baixável)**, **Matriz RACI** e **Follow-up pronto (WhatsApp & E-mail)**.
-* **Captação Completa & Celular na Sala (QR Code Offline):**
-  * Microfone (seletor de dispositivo + teste de volume), Áudio do PC/Aba, Mic + PC ou Upload de áudio;
-  * Servidor dual **HTTP (PC)** + **HTTPS local (Celular via QR Code no Wi-Fi)**.
-* **Multi-Provedor de IA:**
-  * **Google Gemini** (`gemini-3.5-flash-lite`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-3.5-transcribe-live`), **Anthropic Claude** ou **OpenAI / Ollama Local**.
+---
 
-## Como rodar (Windows)
-1. Dê **2 cliques em `iniciar.bat`** (cria `.venv`, instala dependências e abre automaticamente em `http://127.0.0.1:8790`).
-2. Abra **Configurações** na barra lateral, cole sua chave Gemini ([Google AI Studio](https://aistudio.google.com/apikey)) ou Claude ([Anthropic Console](https://console.anthropic.com/settings/keys)) e clique em **Testar conexão**.
-3. Para conectar o celular no Wi-Fi pela primeira vez, rode `liberar_celular.bat` como Administrador se o Firewall do Windows bloquear a porta HTTPS (`8791`).
+## Principais Recursos (v2.0)
 
-> **Privacidade:** A pasta `data/` (chaves de API, reuniões, áudios, certificados locais e agenda) é ignorada pelo `.gitignore` e nunca sobe para o GitHub.
+* **Motor de IA em 4 Slots Independentes (`Minha AURA`):**
+  * **1. Escuta (STT):** Groq Whisper (`whisper-large-v3-turbo` grátis com glossário CPA), Gemini Live, OpenAI Whisper, Deepgram ou local;
+  * **2. Cérebro Rápido:** Groq (`openai/gpt-oss-120b` / `qwen/qwen3.8-27b`), Gemini Flash-Lite, Claude, OpenAI, OpenRouter ou Ollama local;
+  * **3. Cérebro Pesado (Atas, Mermaid & RACI):** Gemini 4 Hydrogen, Gemini 4 Neon (raciocínio alto), Claude, OpenAI ou Ollama local;
+  * **4. Voz Natural (TTS):** Edge TTS neural PT-BR (`Thalita`, `Francisca`, `Antonio`) com streaming frase a frase, limpeza automática de Markdown e botão **▶ Testar voz**;
+  * **4 Presets em 1 clique:** *Grátis Otimizado*, *Máxima Precisão*, *Equilibrado* e *100% Local (Offline)* com fallback automático em caso de erro `429`.
+* **Captação Profissional de Áudio (Mic vs. PC):**
+  * Filtros de eco/ruído **ligados no Microfone** e **desligados no Áudio do PC/Aba** (Teams/Meet/Zoom) para nitidez máxima;
+  * **VAD leve em CPU + 16 kHz Mono WAV + Overlap de 1,5 s** com deduplicação automática e filtro anti-alucinação Whisper;
+  * Injeção do **Glossário Corporativo** e fatiamento automático para arquivos de áudio longos.
+* **Identificação de Falantes em 3 Camadas (100% Local · LGPD) & Timestamps Clicáveis:**
+  * **Camada 1:** Separação automática por canal (`Mic` = você vs. `PC` = participantes remotos);
+  * **Camada 2:** Perfis vocais locais opt-in (`data/voiceprints.json`, cadastro de 15s com consentimento LGPD obrigatório e remoção em 1 clique — nenhuma biometria vai para a nuvem);
+  * **Camada 3:** Visitantes agrupados automaticamente com **clipe de 3s (`▶ 3s`)** para reconhecer a voz e renomear em 1 clique;
+  * **Timestamps `[MM:SS]` clicáveis** na Ata e na Matriz RACI que levam direto ao trecho exato da transcrição.
+* **Fluxo Progressivo de Reuniões & Visual Obsidian & Glass:**
+  * **Etapa 1 (Preparar) → Etapa 2 (Ao Vivo com cronômetro, medidor VAD e ★ Marcar) → Etapa 3 (Ata Final, Entregáveis e Exportar ▾)**;
+  * **Ata Executiva**, **Fluxograma Visual (Mermaid SVG)**, **Matriz RACI** e **Follow-up (WhatsApp & E-mail)** em 1 clique.
+* **Rota Dedicada `/mobile` (1-Mão / Thumb-Zone) + QR Code com Token:**
+  * Interface própria para celular na mesa da sala com 3 abas limpas (**Sala · Agenda · Atas**), **Screen Wake Lock** e **fila offline em IndexedDB** com retentativa exponencial se o Wi-Fi oscilar.
+* **`AURA Meet` (Sala Multiplayer) + `MeetingBundle` + Aba Privada `🔒 Para Mim`:**
+  * Múltiplos aparelhos na mesma sala com **Speaker Lock (`delta_db` +4 dB / 150 ms)** via WebSocket para evitar eco duplicado;
+  * Exportação/importação de **`MeetingBundle (.json)`** entre instâncias AURA sem vazar dados privados;
+  * **Aba `🔒 Para Mim`:** briefing 100% privado local com suas tarefas, impactos e próximo passo de hoje.
+* **Agendamento em Grupo Cego (`A2A Free/Busy`):**
+  * Cruza horários livres entre agendas AURA revelando **apenas blocos ocupados anônimos** — zero títulos, nomes ou notas saem da sua agenda.
+* **Cofres AES-256-GCM, Escudo LGPD, Cérebro CPA, Visão por Câmera & SharePoint:**
+  * Isolamento por setor com criptografia real **AES-256-GCM**, máscara LGPD automática (`PrivacyShield`), leitura de fotos/quadro branco, Radar de Pendências com WhatsApp, Cérebro CPA (RAG com citação), SharePoint Fluxo Automático + Ctrl+V e Backup `.zip` sem chaves.
+
+---
+
+## Como rodar no PC (Windows — Casa ou Trabalho)
+
+1. Baixe ou clone o repositório:
+   ```powershell
+   git clone https://github.com/rafaelpflugh-glitch/AURA-2-CORP.git
+   ```
+2. Dê **2 cliques em `iniciar.bat`** (cria `.venv`, instala dependências e abre automaticamente em `http://127.0.0.1:8790`).
+3. Clique em **Minha AURA** (canto inferior esquerdo) → aba **IA & Chaves**:
+   * Cole sua chave **Google Gemini** ([Google AI Studio](https://aistudio.google.com/apikey)) e/ou **Groq** ([Groq Console](https://console.groq.com/keys)) — ambas têm plano gratuito;
+   * Clique em **Testar** em cada uma e depois em **Salvar**.
+4. **Celular na mesa da sala (QR Code):**
+   * Na primeira vez no Windows, execute **`liberar_celular.bat`** como Administrador (libera portas `8790-8795` no Firewall);
+   * Clique em **Celular (QR Code)** no AURA e aponte a câmera do celular no mesmo Wi-Fi (abre direto em `/mobile`).
+
+---
+
+## Testes Automatizados
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+> **Privacidade & Cofre Local:** A pasta `data/` (chaves de API, reuniões, cofres AES-256, áudios, perfis vocais locais, certificados HTTPS e agenda) é 100% local em cada máquina e ignorada pelo `.gitignore` — **nunca sobe para o GitHub**.

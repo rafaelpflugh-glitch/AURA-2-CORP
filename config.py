@@ -45,8 +45,8 @@ class AppConfig(BaseModel):
     openai_compat_api_key: str = Field(default="ollama")
     openai_compat_model: str = Field(default="qwen2.5:14b")
 
-    # Transcrição ao vivo: "gemini_live" ou "browser"
-    live_transcription_mode: str = Field(default="gemini_live")
+    # Transcrição ao vivo: "slot_stt" (VAD + Overlap 1,5s), "gemini_live" ou "browser"
+    live_transcription_mode: str = Field(default="slot_stt")
 
     # Lente padrão: "solucoes_digitais", "qualidade_processos", "executiva", "comercial", "geral"
     default_lens: str = Field(default="solucoes_digitais")

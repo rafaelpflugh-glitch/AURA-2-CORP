@@ -153,21 +153,17 @@ async def process_single_inbox_file(root: Path, file_path: Path) -> bool:
 
         # 3. ÁUDIO -> cria reunião, transcreve, gera Ata em 02_Atas/AAAA-MM e arquiva áudio
         if ext in AUDIO_EXTS:
-            if not cfg.gemini_api_key:
-                _record_event(file_path.name, "audio", "Aguardando Gemini API Key para transcrever automaticamente", ok=False)
-                return False
-
             title = file_path.stem.replace("_", " ").replace("-", " ").strip() or "Reunião (Celular)"
             meeting = create_meeting(title=title, mode="presencial", lens=cfg.default_lens)
             saved_audio = save_meeting_audio(meeting, file_path.read_bytes(), ext=ext)
 
-            gemini = GeminiProvider(
-                api_key=cfg.gemini_api_key,
-                live_model=cfg.gemini_live_model,
-                deep_model=cfg.gemini_deep_model,
-                transcribe_model=cfg.gemini_transcribe_model,
-            )
-            raw_text = await gemini.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
+            from providers import get_provider
+            provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+            try:
+                raw_text = await provider.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
+            except Exception as exc:
+                _record_event(file_path.name, "audio", f"Aguardando chave STT (Groq/Gemini) para transcrever: {exc}", ok=False)
+                return False
             now_hms = datetime.now().strftime("%H:%M:%S")
             for speaker, text in _parse_lines(raw_text):
                 meeting["transcript"].append(

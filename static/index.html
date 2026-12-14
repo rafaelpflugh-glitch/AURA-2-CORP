@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d0f13" />
+  <meta name="theme-color" content="#090b10" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="AURA CPA" />
@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=29" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -62,19 +62,34 @@
         </button>
       </div>
 
-      <!-- Alternador limpo AURA / Reuniões / Agenda / SharePoint -->
-      <div class="nav-switch nav-switch-4">
-        <button class="nav-pill active" id="navAura" data-tip="Assistente AURA central — converse, resolva tarefas e acompanhe seu dia">AURA</button>
-        <button class="nav-pill" id="navMeetings" data-tip="Histórico e sala de reuniões">Reuniões</button>
-        <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">Agenda <span class="nav-count hidden" id="agendaTodayBadge">0</span></button>
-        <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">SharePoint <span class="nav-count hidden" id="spInboxBadge">0</span></button>
-      </div>
+      <!-- Navegação principal limpa e visual -->
+      <nav class="nav-switch nav-switch-4" aria-label="Navegação principal">
+        <button class="nav-pill active" id="navAura" data-tip="Assistente AURA central — converse, resolva tarefas e acompanhe seu dia">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          <span>Início · AURA</span>
+        </button>
+        <button class="nav-pill" id="navMeetings" data-tip="Histórico e sala de reuniões">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+          <span>Reuniões</span>
+        </button>
+        <button class="nav-pill" id="navAgenda" data-tip="Calendário de reuniões, prazos e lembretes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span>Agenda</span>
+          <span class="nav-count hidden" id="agendaTodayBadge">0</span>
+        </button>
+        <button class="nav-pill" id="navSharePoint" data-tip="Caixa de entrada do celular, atas organizadas e documentos SharePoint">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>SharePoint</span>
+          <span class="nav-count hidden" id="spInboxBadge">0</span>
+        </button>
+      </nav>
 
+      <div class="sidebar-section-label">Reuniões recentes</div>
       <div class="meeting-list" id="meetingList"></div>
 
       <div class="sidebar-bottom">
         <button class="sidebar-action voice-launch-btn" id="btnOpenVoiceLive" data-tip="Conversar por voz ao vivo com a AURA (responde falando em tempo real)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
             <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
             <line x1="12" y1="19" x2="12" y2="23" />
@@ -84,29 +99,29 @@
           <span class="voice-live-pill">Live</span>
         </button>
         <button class="sidebar-action hidden" id="btnInstallPwa" data-tip="Instalar o AURA 2 CORP como aplicativo no celular ou PC">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0-4-4m4 4 4-4" />
             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
           </svg>
           <span>Instalar App</span>
         </button>
         <button class="sidebar-action" id="btnOpenMobile" data-tip="Abrir no celular por QR Code para usar na mesa da sala">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <rect x="5" y="2" width="14" height="20" rx="2" />
             <line x1="12" y1="18" x2="12.01" y2="18" />
           </svg>
           <span>Celular (QR Code)</span>
         </button>
-        <button class="sidebar-action" id="btnOpenSettings" data-tip="Trocar provedor de IA (Gemini, Claude, Local), LGPD e pasta de atas">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <button class="sidebar-action" id="btnOpenSettings" data-tip="Minha AURA — Presets de IA, chaves de API, lentes, glossário, voz e LGPD">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
-          <span>Configurações</span>
-          <span class="provider-dot" id="providerLabel">Gemini</span>
+          <span>Minha AURA</span>
+          <span class="provider-dot" id="providerLabel">Grátis</span>
         </button>
         <button class="sidebar-action hidden" id="btnLogout" data-tip="Encerrar sessão protegida neste dispositivo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
             <polyline points="16 17 21 12 16 7" />
             <line x1="21" y1="12" x2="9" y2="12" />
@@ -216,9 +231,13 @@
             <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
             <span>Analisar</span>
           </button>
-          <button class="btn btn-brand" id="btnGenerateMinutes" data-tip="Gera a Ata Executiva completa pronta para diretoria ou PDF">
+          <button class="btn btn-subtle" id="btnGenerateMinutes" data-tip="Gera a Ata Executiva completa pronta para diretoria ou PDF">
             <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             <span>Gerar Ata</span>
+          </button>
+          <button class="btn btn-subtle" id="btnOpenAuraMeet" data-tip="AURA Meet: conectar vários participantes na mesma sala (Speaker Lock 150ms) ou importar/exportar MeetingBundle">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>AURA Meet</span>
           </button>
           </div>
 
@@ -231,6 +250,7 @@
           </div>
 
           <div class="topbar-agenda-actions hidden" id="topbarAgendaActions">
+            <button class="btn btn-subtle" id="btnOpenA2aModal" data-tip="A2A Cego: encontra horários livres em comum com colegas sem revelar títulos da sua agenda">Agendar em grupo (A2A)</button>
             <button class="btn btn-primary" id="btnNewAgendaItem" data-tip="Agendar nova reunião, prazo ou lembrete">+ Novo compromisso</button>
           </div>
 
@@ -259,34 +279,57 @@
           <!-- 3 Cartões Visuais do Agora -->
           <div class="aura-pulse-grid" id="auraPulseGrid"></div>
 
-          <!-- Ações Rápidas em 1 Toque -->
-          <div class="aura-quick-bar">
-            <button type="button" class="aura-chip aura-chip-primary" id="qaVoiceLive">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-              <span>Falar ao vivo</span>
+          <!-- Ações Rápidas Visuais em 1 Toque (sem duplicar Falar ao vivo) -->
+          <div class="aura-quick-grid">
+            <button type="button" class="aura-action-tile tone-blue" id="qaNewMeeting">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Nova reunião</strong>
+                <small>Gravar e gerar ata</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip aura-chip-wake" id="btnToggleWakeWord" data-tip="Fica ouvindo localmente sem gastar IA: diga 'AURA' ou 'Ei, AURA' para abrir a conversa por voz estilo Alexa">
-              <span class="wake-dot" id="wakeDot"></span>
-              <span id="wakeLabel">Chamar "AURA"</span>
-            </button>
-            <label class="aura-chip" for="auraCameraInput" data-tip="Fotografe um quadro branco (vira fluxograma) ou erro/etiqueta de impressora (diagnóstico técnico + Ctrl+V)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              <span>Ler Foto / Câmera</span>
+
+            <label class="aura-action-tile tone-violet" for="auraCameraInput" data-tip="Fotografe um quadro branco (vira fluxograma) ou erro/etiqueta de impressora (diagnóstico técnico + Ctrl+V)">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Ler Foto / Câmera</strong>
+                <small>Quadro, etiqueta ou erro</small>
+              </span>
             </label>
             <input type="file" id="auraCameraInput" accept="image/*" capture="environment" hidden />
-            <button type="button" class="aura-chip" id="qaOpenRadar" data-tip="Todas as cobranças e pendências de todas as reuniões + 1 clique pro WhatsApp">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-              <span>Radar Pendências</span>
-              <span class="chip-badge hidden" id="qaRadarBadge">0</span>
+
+            <button type="button" class="aura-action-tile tone-amber" id="qaOpenRadar" data-tip="Todas as cobranças e pendências de todas as reuniões + 1 clique pro WhatsApp">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Radar Pendências <span class="chip-badge hidden" id="qaRadarBadge">0</span></strong>
+                <small>Cobranças e prazos</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip" id="qaOpenKnowledge" data-tip="Buscar em manuais técnicos, POPs, Part Numbers e documentos do SharePoint com citação da fonte">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-              <span>Cérebro CPA</span>
-              <span class="chip-badge hidden" id="qaKbBadge">0</span>
+
+            <button type="button" class="aura-action-tile tone-teal" id="qaOpenKnowledge" data-tip="Buscar em manuais técnicos, POPs, Part Numbers e documentos do SharePoint com citação da fonte">
+              <span class="tile-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </span>
+              <span class="tile-text">
+                <strong>Cérebro CPA <span class="chip-badge hidden" id="qaKbBadge">0</span></strong>
+                <small>Manuais e documentos</small>
+              </span>
             </button>
-            <button type="button" class="aura-chip" id="qaNewMeeting">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-              <span>Nova reunião</span>
+
+            <button type="button" class="aura-action-tile tone-green aura-chip-wake" id="btnToggleWakeWord" data-tip="Fica ouvindo localmente sem gastar IA: diga 'AURA' ou 'Ei, AURA' para abrir a conversa por voz estilo Alexa">
+              <span class="tile-ico">
+                <span class="wake-dot" id="wakeDot"></span>
+              </span>
+              <span class="tile-text">
+                <strong id="wakeLabel">Chamar "AURA"</strong>
+                <small>Atalho de voz local</small>
+              </span>
             </button>
           </div>
 
@@ -321,8 +364,99 @@
         </div>
       </section>
 
-      <!-- Área Central: 2 Colunas Sóbrias (Reunião) -->
-      <section class="workspace hidden" id="meetingWorkspace">
+      <!-- Área Central: Reunião Progressiva (Etapa 1: Preparar → Etapa 2: Ao Vivo → Etapa 3: Entregáveis) -->
+      <section class="workspace-shell hidden" id="meetingWorkspace">
+        <!-- Etapa 1: Cartão Visual de Preparação (aparece quando a reunião ainda está vazia) -->
+        <div class="meeting-prep-stage hidden" id="meetingPrepView">
+          <div class="meeting-prep-card">
+            <div class="prep-badge">Etapa 1 de 3 · Preparar Sala</div>
+            <h2 class="prep-heading">Pronto para começar sua reunião</h2>
+            <p class="prep-sub">Escolha como deseja capturar o áudio e a lente de análise. Assim que iniciar, a AURA transcreve e organiza tudo em tempo real.</p>
+
+            <div class="prep-block">
+              <label class="prep-label" for="prepMeetingTitle">Nome da reunião</label>
+              <input type="text" id="prepMeetingTitle" class="prep-input" placeholder="Ex.: Alinhamento Semanal de Processos CPA" />
+            </div>
+
+            <div class="prep-block">
+              <div class="prep-label-row">
+                <span class="prep-label">Lente de foco da IA</span>
+                <label class="prep-local-toggle">
+                  <input type="checkbox" id="prepLocalOnly" />
+                  <span>100% Local (sem nuvem)</span>
+                </label>
+              </div>
+              <div class="prep-lens-pills" id="prepLensPills"></div>
+            </div>
+
+            <div class="prep-block">
+              <div class="prep-label-row">
+                <span class="prep-label">Fonte de áudio</span>
+                <div class="prep-mic-inline">
+                  <button type="button" class="btn-link" id="btnPrepTestMic">Testar microfone</button>
+                  <div class="vu-track prep-vu"><div class="vu-fill" id="prepMicBar"></div></div>
+                </div>
+              </div>
+              <div class="prep-source-grid" id="prepSourceGrid">
+                <button type="button" class="prep-source-card active" data-prep-source="mic">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+                  </span>
+                  <strong>Microfone (Sala)</strong>
+                  <small>Presencial ou sua voz</small>
+                </button>
+                <button type="button" class="prep-source-card" data-prep-source="system">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  </span>
+                  <strong>Áudio do PC / Aba</strong>
+                  <small>Teams, Meet ou Zoom</small>
+                </button>
+                <button type="button" class="prep-source-card" data-prep-source="both">
+                  <span class="prep-source-ico">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+                  </span>
+                  <strong>Mic + Áudio do PC</strong>
+                  <small>Reunião híbrida</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="prep-cta-row">
+              <button type="button" class="btn btn-primary btn-lg prep-start-btn" id="btnPrepStart">
+                <span class="rec-indicator"></span>
+                <span>Iniciar Reunião</span>
+              </button>
+              <label class="btn btn-subtle btn-lg" for="audioUploadInput">Importar Áudio</label>
+              <label class="btn btn-subtle btn-lg" for="docAttachInput">Anexar Pauta</label>
+            </div>
+
+            <div class="prep-footer-links">
+              <button type="button" class="btn-link" id="btnPrepDemo">Testar com reunião de exemplo</button>
+              <span class="prep-dot">·</span>
+              <button type="button" class="btn-link" id="btnPrepShowFull">Abrir sala completa (notas manuais)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Etapa 2: Barra de Foco Ao Vivo (visível durante gravação) -->
+        <div class="live-focus-bar hidden" id="liveFocusBar">
+          <div class="live-focus-left">
+            <span class="live-pill"><span class="live-pill-dot"></span>AO VIVO</span>
+            <span class="live-timer" id="liveRecTimer">00:00</span>
+            <div class="live-meter" title="Nível de voz detectado pelo VAD">
+              <div class="live-meter-fill" id="liveAudioMeterFill"></div>
+            </div>
+            <span class="live-focus-hint" id="liveEngineHint">AURA ouvindo com VAD + overlap 1,5s e salvando áudio localmente</span>
+          </div>
+          <div class="live-focus-actions">
+            <button type="button" class="btn btn-subtle" id="btnLiveMark" data-tip="Insere um marcador de destaque no ponto exato da transcrição">★ Marcar momento</button>
+            <button type="button" class="btn btn-brand" id="btnLiveEndAndMinutes" data-tip="Encerra a gravação e gera a Ata Executiva automaticamente">Encerrar e Gerar Ata</button>
+          </div>
+        </div>
+
+        <!-- Workspace Principal em 2 Colunas (Ao Vivo e Pós-Reunião / Entregáveis) -->
+        <div class="workspace" id="meetingColumns">
         <!-- Coluna Esquerda: Documento da Reunião -->
         <div class="pane pane-doc">
           <div class="pane-head">
@@ -333,17 +467,24 @@
               </button>
               <button class="tab" data-left-tab="minutes" id="tabLeftMinutes" data-tip="Documento final da reunião para editar, salvar ou imprimir em PDF">Ata Final</button>
               <button class="tab" data-left-tab="deliverables" id="tabLeftDeliverables" data-tip="Gerar Fluxograma visual, Matriz RACI e Follow-up WhatsApp/E-mail">Entregáveis</button>
+              <button class="tab" data-left-tab="forme" id="tabLeftForMe" data-tip="Visão 100% privada só para você: suas tarefas, impactos e próximo passo (nunca compartilhada no MeetingBundle)">🔒 Para Mim</button>
             </div>
 
             <div class="pane-actions">
-              <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">Anexar</label>
+              <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">+ Anexar</label>
               <input type="file" id="docAttachInput" accept=".pdf,.xlsx,.xlsm,.csv,.md,.txt,.json" hidden />
               <div class="minutes-toolbar hidden" id="minutesToolbar">
                 <button class="btn-link" id="btnEditMinutes" data-tip="Editar o texto da Ata diretamente">Editar</button>
                 <button class="btn-link" id="btnOpenReprocess" data-tip="Refazer análise e ata com foco específico ou áudio completo">Reprocessar</button>
-                <button class="btn-link" id="btnCopyMinutes" data-tip="Copiar Ata em Markdown">Copiar</button>
-                <button class="btn-link" id="btnExportMinutes" data-tip="Salvar arquivo .md na pasta configurada (ex.: SharePoint)">Salvar .md</button>
-                <button class="btn-link" id="btnPrintPdf" data-tip="Abrir visualização limpa para salvar em PDF">PDF</button>
+                <div class="menu-anchor">
+                  <button type="button" class="btn btn-subtle btn-compact" id="btnMinutesExportMenu" data-tip="Copiar, salvar .md no SharePoint ou gerar PDF">Exportar ▾</button>
+                  <div class="dropdown hidden" id="minutesExportDropdown">
+                    <div class="dropdown-label">Exportar Ata Executiva</div>
+                    <button type="button" class="dropdown-item" id="btnPrintPdf">Imprimir / Salvar em PDF</button>
+                    <button type="button" class="dropdown-item" id="btnExportMinutes">Salvar .md (SharePoint / Pasta)</button>
+                    <button type="button" class="dropdown-item" id="btnCopyMinutes">Copiar texto Markdown</button>
+                  </div>
+                </div>
               </div>
               <span class="meta-subtle" id="lastUpdateText"></span>
             </div>
@@ -400,6 +541,15 @@
             </div>
             <div class="scroll-area" id="deliverablesContent"></div>
           </div>
+
+          <!-- Aba Privada: Para Mim (Fase 7 — nunca entra no MeetingBundle) -->
+          <div class="pane-content" id="viewForMe">
+            <div class="deliverable-bar" style="justify-content:space-between;align-items:center;">
+              <span class="meta-subtle">🔒 Visão privada local — nunca compartilhada com outros participantes</span>
+              <button class="btn btn-primary btn-compact" id="btnGenerateForMe">✦ Gerar / Atualizar Para Mim</button>
+            </div>
+            <div class="scroll-area" id="forMeContent"></div>
+          </div>
         </div>
 
         <!-- Coluna Direita: Copiloto (Possibilidades + Conversa) -->
@@ -437,6 +587,7 @@
             </button>
           </form>
         </div>
+        </div>
       </section>
 
       <!-- Visão Minimalista de Agenda -->
@@ -471,7 +622,7 @@
                 <line x1="12" y1="19" x2="12" y2="22" />
               </svg>
             </button>
-            <input type="text" id="agendaCommandInput" class="composer-input" placeholder="Fale ou digite… ex.: 'tenho dentista essa semana, ainda não marquei; comprar presente terça de tarde'" autocomplete="off" />
+            <input type="text" id="agendaCommandInput" class="composer-input" placeholder="Fale ou digite… ex.: 'reunião de alinhamento amanhã às 10h; prazo entrega proposta sexta'" autocomplete="off" />
             <button type="submit" class="btn btn-subtle" id="btnSendAgendaCommand" data-tip="A IA interpreta e cria agendamentos, lembretes ou prazos automaticamente">Agendar</button>
           </form>
           <div class="agenda-reply hidden" id="agendaCommandReply"></div>
@@ -532,11 +683,14 @@
     </main>
   </div>
 
-  <!-- Modal de Configurações -->
+  <!-- Modal Minha AURA (Preferências & Motor de IA em 4 Slots) -->
   <div class="modal-backdrop hidden" id="settingsModal">
-    <div class="modal">
+    <div class="modal modal-lg">
       <div class="modal-head">
-        <h3>Configurações</h3>
+        <div>
+          <h3>Minha AURA · Preferências</h3>
+          <span class="meta-subtle">Motor em 4 slots independentes (Escuta, Rápido, Pesado, Voz), lentes, glossário e privacidade</span>
+        </div>
         <button class="icon-btn" id="btnCloseSettings" title="Fechar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -545,142 +699,352 @@
         </button>
       </div>
 
+      <!-- Abas internas simples -->
+      <div class="pref-tabs" id="prefTabs">
+        <button type="button" class="pref-tab active" data-pref-tab="ai">IA &amp; Chaves</button>
+        <button type="button" class="pref-tab" data-pref-tab="assistant">Assistente &amp; Lentes</button>
+        <button type="button" class="pref-tab" data-pref-tab="privacy">Glossário &amp; Privacidade</button>
+        <button type="button" class="pref-tab" data-pref-tab="voice">Voz &amp; Escuta</button>
+      </div>
+
       <div class="modal-body">
-        <div class="cfg-group">
-          <div class="cfg-title">Inteligência Artificial</div>
-          <label class="field">
-            <span>Provedor ativo</span>
-            <select id="cfgProvider">
-              <option value="gemini">Google Gemini</option>
-              <option value="claude">Anthropic Claude</option>
-              <option value="openai_compat">OpenAI / Ollama local</option>
-            </select>
-          </label>
+        <!-- ABA 1: IA & Chaves -->
+        <div class="pref-pane" id="prefPaneAi">
+          <div class="cfg-group">
+            <div class="cfg-title">Presets de IA (1 clique)</div>
+            <div class="preset-grid" id="prefPresetGrid"></div>
+            <div class="pref-free-notice hidden" id="prefFreeNotice"></div>
+          </div>
 
-          <div class="cfg-panel" id="panelGemini">
-            <label class="field">
-              <span>Gemini API Key <small id="geminiKeyStatus"></small> · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">obter chave</a></span>
-              <input type="password" id="cfgGeminiKey" placeholder="Cole sua chave AIza… (vazio mantém a atual)" />
-            </label>
-            <div class="grid-2">
-              <label class="field">
-                <span>Modelo ao vivo</span>
-                <input type="text" id="cfgGeminiLiveModel" list="availableModelsList" />
-              </label>
-              <label class="field">
-                <span>Modelo ata final</span>
-                <input type="text" id="cfgGeminiDeepModel" list="availableModelsList" />
-              </label>
+          <div class="cfg-group">
+            <div class="cfg-title">Chaves de API (salvas apenas localmente em data/)</div>
+            <div class="key-grid">
+              <div class="key-row">
+                <label class="field">
+                  <span>Groq API Key <small id="keyStatus_groq"></small> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">grátis</a></span>
+                  <input type="password" id="prefKeyGroq" placeholder="gsk_… (Whisper + Llama rápidos grátis)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="groq">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Google Gemini API Key <small id="keyStatus_gemini"></small> · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">AI Studio</a></span>
+                  <input type="password" id="prefKeyGemini" placeholder="AIza… (Hydrogen grátis ou Neon pago)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="gemini">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Anthropic Claude API Key <small id="keyStatus_claude"></small> · <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console</a></span>
+                  <input type="password" id="prefKeyClaude" placeholder="sk-ant-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="claude">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>OpenAI API Key <small id="keyStatus_openai"></small></span>
+                  <input type="password" id="prefKeyOpenAI" placeholder="sk-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="openai">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>OpenRouter API Key <small id="keyStatus_openrouter"></small> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">modelos :free / pagos</a></span>
+                  <input type="password" id="prefKeyOpenRouter" placeholder="sk-or-… (opcional)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="openrouter">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Deepgram API Key <small id="keyStatus_deepgram"></small></span>
+                  <input type="password" id="prefKeyDeepgram" placeholder="Opcional (STT com diarização)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="deepgram">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>ElevenLabs API Key <small id="keyStatus_elevenlabs"></small></span>
+                  <input type="password" id="prefKeyElevenLabs" placeholder="Opcional (Voz neural de estúdio)" />
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="elevenlabs">Testar</button>
+              </div>
+              <div class="key-row">
+                <label class="field">
+                  <span>Ollama Local (URL / Modelo) <small id="keyStatus_ollama"></small></span>
+                  <div class="grid-2">
+                    <input type="text" id="prefOllamaUrl" placeholder="http://localhost:11434/v1" />
+                    <input type="text" id="prefOllamaModel" placeholder="qwen2.5:14b" />
+                  </div>
+                </label>
+                <button type="button" class="btn btn-subtle btn-test-prov" data-test-provider="ollama">Testar</button>
+              </div>
+            </div>
+            <div class="inline-actions" style="margin-top:8px;">
+              <button type="button" class="btn btn-subtle" id="btnTestConnection">Testar roteador ativo</button>
+              <button type="button" class="btn btn-subtle" id="btnFetchModels">Listar modelos Gemini</button>
+              <span class="meta-subtle" id="testConnStatus"></span>
             </div>
           </div>
 
-          <div class="cfg-panel hidden" id="panelClaude">
-            <label class="field">
-              <span>Claude API Key <small id="claudeKeyStatus"></small> · <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">obter chave</a></span>
-              <input type="password" id="cfgClaudeKey" placeholder="sk-ant-… (vazio mantém a atual)" />
-            </label>
-            <label class="field">
-              <span>Modelo Claude</span>
-              <input type="text" id="cfgClaudeModel" list="availableModelsList" />
-            </label>
-          </div>
+          <!-- Configuração Avançada (4 Slots) recolhível -->
+          <details class="cfg-usage-details" id="prefAdvancedSlots">
+            <summary>Configuração Avançada — 4 Slots Independentes (STT · Fast · Deep · TTS)</summary>
+            <div class="cfg-usage-body">
+              <div class="grid-2">
+                <label class="field">
+                  <span>1. Escuta / Transcrição (stt_provider)</span>
+                  <select id="prefSlotStt">
+                    <option value="groq_whisper">Groq Whisper (Grátis · Rápido)</option>
+                    <option value="gemini_live">Gemini Transcribe / Live</option>
+                    <option value="openai_whisper">OpenAI Whisper (Pago)</option>
+                    <option value="deepgram">Deepgram (Pago · Diarização)</option>
+                    <option value="local_whisper">Whisper Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo STT</span>
+                  <input type="text" id="prefSlotSttModel" placeholder="whisper-large-v3-turbo" />
+                </label>
+              </div>
 
-          <div class="cfg-panel hidden" id="panelOpenAI">
-            <div class="grid-2">
-              <label class="field">
-                <span>Base URL</span>
-                <input type="text" id="cfgOpenAIBaseUrl" />
-              </label>
-              <label class="field">
-                <span>Modelo</span>
-                <input type="text" id="cfgOpenAIModel" list="availableModelsList" />
-              </label>
+              <div class="grid-2">
+                <label class="field">
+                  <span>2. Cérebro Rápido — Agenda &amp; Alt+A (fast_llm)</span>
+                  <select id="prefSlotFast">
+                    <option value="groq">Groq (Grátis · Instantâneo)</option>
+                    <option value="gemini_flash_lite">Gemini 3.5 Flash-Lite</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="claude">Anthropic Claude</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="ollama">Ollama Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo Rápido</span>
+                  <input type="text" id="prefSlotFastModel" list="availableModelsList" placeholder="openai/gpt-oss-120b" />
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>3. Cérebro Pesado — Atas, Mermaid &amp; RACI (deep_llm)</span>
+                  <select id="prefSlotDeep">
+                    <option value="gemini_hydrogen">Gemini 4 Hydrogen (Grátis · 1M ctx)</option>
+                    <option value="gemini_neon_high">Gemini 4 Neon · Raciocínio Alto (Pago)</option>
+                    <option value="claude">Anthropic Claude (Sonnet/Opus)</option>
+                    <option value="openai">OpenAI (GPT)</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="ollama">Ollama Local (Offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Modelo Pesado</span>
+                  <input type="text" id="prefSlotDeepModel" list="availableModelsList" placeholder="gemini-4-hydrogen" />
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>Nível de raciocínio (Deep LLM)</span>
+                  <select id="prefSlotDeepReasoning">
+                    <option value="low">Baixo (mais rápido)</option>
+                    <option value="medium">Médio (equilibrado)</option>
+                    <option value="high">Alto (máxima profundidade — Neon/Atas)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>4. Motor de Voz (tts_provider)</span>
+                  <select id="prefSlotTts">
+                    <option value="edge_tts">Edge TTS (Grátis · Neural PT-BR)</option>
+                    <option value="local_tts">TTS Local (Offline)</option>
+                    <option value="openai_tts">OpenAI TTS (Pago)</option>
+                    <option value="elevenlabs">ElevenLabs (Pago)</option>
+                  </select>
+                </label>
+              </div>
             </div>
-            <label class="field">
-              <span>API Key (para Ollama deixe "ollama")</span>
-              <input type="text" id="cfgOpenAIKey" />
-            </label>
-          </div>
-
+          </details>
           <datalist id="availableModelsList"></datalist>
+        </div>
 
-          <div class="inline-actions">
-            <button type="button" class="btn btn-subtle" id="btnTestConnection">Testar conexão</button>
-            <button type="button" class="btn btn-subtle" id="btnFetchModels">Listar modelos da conta</button>
-            <span class="meta-subtle" id="testConnStatus"></span>
+        <!-- ABA 2: Assistente & Lentes -->
+        <div class="pref-pane hidden" id="prefPaneAssistant">
+          <div class="cfg-group">
+            <div class="cfg-title">Identidade da Assistente</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Nome da assistente</span>
+                <input type="text" id="prefIdentityName" placeholder="AURA" />
+              </label>
+              <label class="field">
+                <span>Seu nome (para identificar você nas calls)</span>
+                <input type="text" id="prefIdentityUser" placeholder="Ex.: Rafael" />
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Tom das respostas</span>
+                <select id="prefIdentityTone">
+                  <option value="direta">Direta ao ponto</option>
+                  <option value="executiva">Executiva &amp; Estratégica</option>
+                  <option value="amigavel">Amigável &amp; Colaborativa</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Detalhamento das atas</span>
+                <select id="prefMinutesDetail">
+                  <option value="resumida">Resumida (enxuta)</option>
+                  <option value="padrao">Padrão</option>
+                  <option value="detalhada">Detalhada (profunda)</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>Contexto da Empresa</span>
+              <textarea id="cfgCompanyContext" rows="4"></textarea>
+            </label>
+          </div>
+
+          <div class="cfg-group">
+            <div class="pref-section-head">
+              <div class="cfg-title" style="margin:0;">Editor de Lentes de Análise</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-subtle" id="btnAddLens">+ Nova Lente</button>
+                <button type="button" class="btn btn-subtle" id="btnResetLenses">Restaurar padrão</button>
+              </div>
+            </div>
+            <div class="lenses-editor-list" id="prefLensesList"></div>
           </div>
         </div>
 
-        <div class="cfg-group">
-          <div class="cfg-title">Privacidade & LGPD</div>
-          <label class="checkbox-row">
-            <input type="checkbox" id="cfgPrivacyShield" />
-            <span>Escudo de Privacidade (mascara CPF, CNPJ, e-mails, telefones e cartões antes de enviar à IA e restaura localmente)</span>
-          </label>
-          <label class="field">
-            <span>Termos confidenciais adicionais (separados por vírgula)</span>
-            <input type="text" id="cfgCustomTerms" placeholder="Ex.: Sicredi, Contrato 2026, Projeto Alfa" />
-          </label>
-        </div>
-
-        <div class="cfg-group">
-          <div class="cfg-title">Escuta & Exportação</div>
-          <div class="grid-2">
+        <!-- ABA 3: Glossário & Privacidade -->
+        <div class="pref-pane hidden" id="prefPanePrivacy">
+          <div class="cfg-group">
+            <div class="cfg-title">Glossário Corporativo (melhora transcrição e atas)</div>
             <label class="field">
-              <span>Transcrição ao vivo</span>
-              <select id="cfgTranscribeMode">
-                <option value="gemini_live">Gemini Live Transcribe (alta precisão)</option>
-                <option value="browser">Navegador Chrome/Edge (gratuito)</option>
-              </select>
+              <span>Siglas, nomes próprios, setores e termos técnicos (separados por vírgula)</span>
+              <textarea id="prefGlossary" rows="3" placeholder="Ex.: Grupo CPA, MPS, POP, Ricoh, Kyocera, Sicredi, RACI"></textarea>
+            </label>
+          </div>
+
+          <div class="cfg-group">
+            <div class="cfg-title">Privacidade &amp; LGPD</div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfgPrivacyShield" />
+              <span>Escudo de Privacidade (mascara CPF, CNPJ, e-mails, telefones e cartões antes de enviar à IA e restaura localmente)</span>
             </label>
             <label class="field">
-              <span>Auto-analisar (segundos · 0 desliga)</span>
-              <input type="number" id="cfgAutoInterval" min="0" max="600" />
+              <span>Termos confidenciais adicionais (separados por vírgula)</span>
+              <input type="text" id="cfgCustomTerms" placeholder="Ex.: Sicredi, Contrato 2026, Projeto Alfa" />
             </label>
           </div>
-          <label class="field">
-            <span>Participantes desta reunião (opcional)</span>
-            <input type="text" id="cfgParticipants" placeholder="Ex.: Diretoria, TI, Comercial" />
-          </label>
-          <label class="field">
-            <span>Pasta para exportar atas (.md)</span>
-            <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
-          </label>
+
+          <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API + Backup -->
+          <details class="cfg-usage-details" id="cfgUsageDetails">
+            <summary>Consumo &amp; Gastos Estimados da API (interno)</summary>
+            <div class="cfg-usage-body" id="cfgUsageBody">
+              <span class="meta-subtle">Carregando consumo…</span>
+            </div>
+          </details>
+
+          <details class="cfg-usage-details" id="cfgBackupDetails">
+            <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
+            <div class="cfg-usage-body">
+              <span class="meta-subtle">
+                Exporta reuniões, cofres (mantendo criptografia AES-256-GCM intacta), agenda, radar e documentos do Cérebro CPA.
+                <strong>Chaves de API e segredos de sessão nunca entram no backup.</strong>
+              </span>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-subtle" id="btnExportBackup">Baixar Backup (.zip)</button>
+                <label class="btn btn-subtle" for="backupImportInput" style="cursor:pointer;">Restaurar Backup (.zip)</label>
+                <input type="file" id="backupImportInput" accept=".zip" hidden />
+              </div>
+            </div>
+          </details>
         </div>
 
-        <div class="cfg-group">
-          <div class="cfg-title">Contexto da Empresa</div>
-          <label class="field">
-            <span>Informações usadas pelo copiloto</span>
-            <textarea id="cfgCompanyContext" rows="5"></textarea>
-          </label>
-        </div>
-
-        <!-- Painel discreto e recolhido por padrão: Consumo & Custos Estimados da API + Backup -->
-        <details class="cfg-usage-details" id="cfgUsageDetails">
-          <summary>Consumo &amp; Gastos Estimados da API (interno)</summary>
-          <div class="cfg-usage-body" id="cfgUsageBody">
-            <span class="meta-subtle">Carregando consumo…</span>
-          </div>
-        </details>
-
-        <details class="cfg-usage-details" id="cfgBackupDetails">
-          <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
-          <div class="cfg-usage-body">
-            <span class="meta-subtle">
-              Exporta reuniões, cofres (mantendo criptografia AES-256-GCM intacta), agenda, radar e documentos do Cérebro CPA.
-              <strong>Chaves de API e segredos de sessão nunca entram no backup.</strong>
-            </span>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-subtle" id="btnExportBackup">Baixar Backup (.zip)</button>
-              <label class="btn btn-subtle" for="backupImportInput" style="cursor:pointer;">Restaurar Backup (.zip)</label>
-              <input type="file" id="backupImportInput" accept=".zip" hidden />
+        <!-- ABA 4: Voz & Escuta -->
+        <div class="pref-pane hidden" id="prefPaneVoice">
+          <div class="cfg-group">
+            <div class="cfg-title">Voz da AURA (TTS)</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Voz em Português (Edge TTS / Neural)</span>
+                <select id="prefTtsVoice">
+                  <option value="pt-BR-ThalitaMultilingualNeural">Thalita (Natural · Executiva)</option>
+                  <option value="pt-BR-FranciscaNeural">Francisca (Clara · Padrão)</option>
+                  <option value="pt-BR-AntonioNeural">Antonio (Masculina · Sóbria)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Velocidade da fala (<span id="prefTtsSpeedLabel">1.0x</span>)</span>
+                <input type="range" id="prefTtsSpeed" min="0.8" max="1.5" step="0.05" value="1.0" />
+              </label>
+            </div>
+            <div class="inline-actions" style="margin-top:8px;">
+              <button type="button" class="btn btn-primary" id="btnTestTtsVoice">▶ Testar voz</button>
+              <span class="meta-subtle" id="ttsTestStatus">Motor neural PT-BR ativo com streaming por frase e limpeza automática de Markdown.</span>
             </div>
           </div>
-        </details>
+
+          <div class="cfg-group">
+            <div class="cfg-title">Escuta &amp; Exportação</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Transcrição ao vivo</span>
+                <select id="cfgTranscribeMode">
+                  <option value="slot_stt">Profissional · VAD + Overlap 1,5s (Groq Whisper / Glossário)</option>
+                  <option value="gemini_live">Gemini Live Streaming (WebSocket)</option>
+                  <option value="browser">Navegador Chrome/Edge (100% gratuito local)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Auto-analisar (segundos · 0 desliga)</span>
+                <input type="number" id="cfgAutoInterval" min="0" max="600" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Participantes desta reunião (opcional)</span>
+              <input type="text" id="cfgParticipants" placeholder="Ex.: Diretoria, TI, Comercial" />
+            </label>
+            <label class="field">
+              <span>Pasta para exportar atas (.md)</span>
+              <input type="text" id="cfgExportFolder" placeholder="Ex.: C:\Users\...\SharePoint\Atas" />
+            </label>
+          </div>
+
+          <!-- Fase 3: Identificação de Falantes · Perfis Vocais Locais (Opt-in LGPD) -->
+          <div class="cfg-group">
+            <div class="cfg-title">Identificação de Falantes · Perfis Vocais Locais (Opt-in LGPD)</div>
+            <p class="meta-subtle" style="margin:0 0 10px;">
+              Reconhece automaticamente quem fala no áudio do PC usando biometria 100% local (<code>data/voiceprints.json</code> — nunca enviada à nuvem). Visitantes recebem clipe de 3s para renomear em 1 clique.
+            </p>
+            <div class="grid-2">
+              <label class="field">
+                <span>Nome do participante</span>
+                <input type="text" id="vpEnrollName" placeholder="Ex.: João Silva" />
+              </label>
+              <label class="field">
+                <span>Setor / Cargo (opcional)</span>
+                <input type="text" id="vpEnrollRole" placeholder="Ex.: Diretoria / TI" />
+              </label>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="vpConsentChk" />
+              <span>Confirmo que o participante autorizou expressamente o registro local de sua voz (LGPD — pode ser removido a qualquer momento).</span>
+            </label>
+            <div class="inline-actions" style="margin-top:6px;">
+              <button type="button" class="btn btn-primary" id="btnRecordVoiceprint">🎙 Gravar amostra (15s)</button>
+              <div class="vu-track" style="max-width:140px;"><div class="vu-fill" id="vpRecProgress"></div></div>
+              <span class="meta-subtle" id="vpEnrollStatus">Fale normalmente durante a gravação.</span>
+            </div>
+            <div class="vp-list" id="voiceprintsList"></div>
+          </div>
+        </div>
       </div>
 
       <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" id="btnResetAllPrefs" style="margin-right:auto;">Restaurar preferências</button>
         <button class="btn btn-subtle" id="btnCancelSettings">Cancelar</button>
         <button class="btn btn-primary" id="btnSaveSettings">Salvar</button>
       </div>
@@ -702,6 +1066,10 @@
       <div class="modal-body mobile-body">
         <div class="qr-frame" id="mobileQrContainer"></div>
         <div class="mobile-url" id="mobileUrlText"></div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-subtle" id="btnRotateMobileQr">Renovar QR Code</button>
+          <a class="btn btn-brand" id="btnPreviewMobileLocal" href="/mobile" target="_blank" rel="noopener">Abrir modo Mobile</a>
+        </div>
         <p class="mobile-hint" id="mobileHintText">
           1. Conecte o celular no <strong>mesmo Wi-Fi</strong> do PC.<br />
           2. Leia o QR Code acima. Na 1ª vez, aceite o certificado local (<em>Avançado → Continuar</em>).<br />
@@ -1035,8 +1403,111 @@
     </form>
   </div>
 
+  <!-- Modal AURA Meet (Fase 6 + 7: Sala Multiplayer Speaker Lock 150ms & MeetingBundle) -->
+  <div class="modal-backdrop hidden" id="auraMeetModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3>AURA Meet · Sala Compartilhada &amp; Bundle</h3>
+          <span class="meta-subtle">Múltiplos aparelhos na mesa com Speaker Lock (delta_db 150ms) + pacote MeetingBundle portátil</span>
+        </div>
+        <button class="icon-btn" id="btnCloseAuraMeet" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="cfg-group">
+          <div class="cfg-title">Sala Multiplayer desta Reunião</div>
+          <div id="meetInactiveBox" class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-primary" id="btnStartMeetRoom">Abrir Sala AURA Meet</button>
+            <span class="meta-subtle">Gera código e QR Code para colegas entrarem na mesma transcrição sem duplicar eco.</span>
+          </div>
+          <div id="meetActiveBox" class="hidden">
+            <div class="meet-room-banner">
+              <div>
+                <div class="meet-code-label">Código da Sala</div>
+                <div class="meet-code-val" id="meetRoomCode">---</div>
+                <div class="meta-subtle" id="meetLockStatus">Speaker Lock (150ms / +4 dB): aguardando fala…</div>
+              </div>
+              <div class="qr-frame meet-qr-sm" id="meetQrContainer"></div>
+            </div>
+            <div class="meet-peers-list" id="meetPeersList"></div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-subtle" id="btnRefreshMeetRoom">Atualizar sala</button>
+              <button type="button" class="btn btn-brand" id="btnCloseMeetRoom">Encerrar sala &amp; Gerar Bundle</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">MeetingBundle (.json) — Compartilhar ou Importar Reunião</div>
+          <p class="meta-subtle" style="margin:0 0 10px;">
+            Exporta Ata, Transcrição, Resoluções e Entregáveis sem incluir sua aba privada <strong>Para Mim</strong> nem suas chaves.
+          </p>
+          <div class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-subtle" id="btnExportBundle">⬇ Baixar MeetingBundle (.json)</button>
+            <label class="btn btn-subtle" for="bundleImportInput" style="cursor:pointer;">⬆ Importar MeetingBundle (.json)</label>
+            <input type="file" id="bundleImportInput" accept=".json" hidden />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal A2A Agendamento Cego Free/Busy (Fase 8) -->
+  <div class="modal-backdrop hidden" id="a2aModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3>Agendamento em Grupo (A2A · Free/Busy Cego)</h3>
+          <span class="meta-subtle">Cruza horários livres entre agendas AURA revelando apenas blocos ocupados — ZERO títulos ou detalhes</span>
+        </div>
+        <button class="icon-btn" id="btnCloseA2a" title="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="cfg-group">
+          <div class="cfg-title">1. Sua disponibilidade cega (sem títulos)</div>
+          <div class="inline-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-subtle" id="btnCopyMyFreeBusy">Copiar meu Free/Busy (próximos 5 dias)</button>
+            <span class="meta-subtle" id="a2aLocalPreview"></span>
+          </div>
+        </div>
+
+        <div class="cfg-group">
+          <div class="cfg-title">2. Cruzar com colega(s)</div>
+          <div class="grid-2">
+            <label class="field">
+              <span>Título da nova reunião</span>
+              <input type="text" id="a2aMeetTitle" placeholder="Ex.: Alinhamento Piloto Digital CPA" />
+            </label>
+            <label class="field">
+              <span>Duração desejada</span>
+              <select id="a2aDuration">
+                <option value="30">30 minutos</option>
+                <option value="45">45 minutos</option>
+                <option value="60" selected>60 minutos</option>
+                <option value="90">90 minutos</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Cole aqui o JSON Free/Busy de 1 ou mais colegas (opcional — vazio analisa sua própria agenda livre)</span>
+            <textarea id="a2aPeerJson" rows="3" placeholder='{"protocol":"aura-a2a-freebusy-v1","owner_label":"Colega","busy_blocks":[...]}'></textarea>
+          </label>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary" id="btnRunA2aNegotiate">✦ Encontrar horários em comum</button>
+          </div>
+        </div>
+
+        <div class="a2a-slots-grid" id="a2aSlotsResult"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=29"></script>
 </body>
 </html>

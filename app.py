@@ -15,13 +15,43 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import ensure_dirs, load_config, mask_secret, save_config
+from providers import get_provider, test_single_provider
 from providers.gemini_provider import GeminiProvider
+from services.audio_pipeline import (
+    deduplicate_overlap_text,
+    strip_whisper_hallucinations,
+    wav_has_speech,
+)
+from services.tts_engine import (
+    TTS_VOICES_PTBR,
+    split_sentences,
+    synthesize_speech,
+)
+from services.voiceprints import (
+    delete_voiceprint,
+    enroll_voiceprint,
+    format_offset_mmss,
+    get_segment_clip_path,
+    identify_speaker_3_layers,
+    list_voiceprints_public,
+    save_segment_clip_wav,
+)
+from services.preferences import (
+    AI_PRESETS,
+    apply_preset_to_preferences,
+    get_lens_map,
+    load_preferences,
+    mask_preferences_for_api,
+    reset_preferences,
+    save_preferences,
+    update_preferences_from_dict,
+)
 from services.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -42,14 +72,22 @@ from services.aura_home import (
 )
 from services.auto_flow import get_auto_flow_events, run_auto_flow_watcher, scan_inbox_once
 from services.backup_service import export_safe_backup_zip, import_safe_backup_zip
+from services.a2a_protocol import export_blind_free_busy, negotiate_common_slots
 from services.copilot_engine import (
     MEETING_LENSES,
     analyze_live_meeting,
     ask_copilot,
     generate_deliverable,
     generate_final_minutes,
+    generate_private_for_me_briefing,
     list_available_models,
     test_provider_connection,
+)
+from services.mesh_rooms import (
+    build_meeting_bundle,
+    create_meet_room,
+    get_meet_room,
+    list_meet_rooms,
 )
 from services.doc_parser import extract_document_text
 from services.knowledge_base import (
@@ -60,6 +98,7 @@ from services.knowledge_base import (
 )
 from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
+from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.radar import get_radar_snapshot, toggle_radar_item
 from services.usage_tracker import get_usage_summary, reset_usage
@@ -166,7 +205,8 @@ _PUBLIC_API_PATHS = {
 async def auth_and_cache_middleware(request: Request, call_next):
     path = request.url.path
     if is_auth_enabled() and path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
-        if not is_request_authenticated(request):
+        mobile_tok = request.headers.get("x-mobile-token") or request.query_params.get("t")
+        if not is_request_authenticated(request) and not verify_mobile_token(mobile_tok):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Autenticação necessária.", "auth_required": True},
@@ -178,7 +218,7 @@ async def auth_and_cache_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
-    if path in {"/", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
+    if path in {"/", "/mobile", "/sw.js", "/manifest.webmanifest"} or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     if path == "/sw.js":
         response.headers["Service-Worker-Allowed"] = "/"
@@ -459,7 +499,28 @@ async def health(request: Request) -> dict[str, Any]:
 
 @app.get("/api/lenses")
 async def api_lenses() -> list[dict[str, str]]:
-    return [{"id": k, "label": v["label"]} for k, v in MEETING_LENSES.items()]
+    lens_map = get_lens_map()
+    return [
+        {"id": k, "label": v["label"], "description": v.get("description", "")}
+        for k, v in lens_map.items()
+    ]
+
+
+@app.get("/mobile")
+async def serve_mobile(request: Request, t: str = "") -> FileResponse:
+    """Rota dedicada mobile-first (1 mão / thumb-zone) pareada via QR Code com token de sessão."""
+    resp = FileResponse(str(STATIC_DIR / "mobile.html"))
+    if t and verify_mobile_token(t):
+        if is_auth_enabled():
+            resp.set_cookie(
+                key=SESSION_COOKIE_NAME,
+                value=create_session_token(),
+                httponly=True,
+                samesite="lax",
+                secure=is_https_request(request),
+                max_age=SESSION_TTL_SECONDS,
+            )
+    return resp
 
 
 @app.get("/api/network/mobile")
@@ -472,35 +533,47 @@ async def api_mobile_connect(request: Request) -> dict[str, Any]:
     http_port = RUNTIME_NETWORK.get("http_port", 8790)
 
     if public_url:
-        url = public_url
+        base_url = public_url
         protocol = "https" if public_url.startswith("https://") else "http"
     elif server_mode:
         proto = "https" if is_https_request(request) else request.url.scheme
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or f"{lan_ip}:{http_port}"
-        url = f"{proto}://{host}".rstrip("/")
+        base_url = f"{proto}://{host}".rstrip("/")
         protocol = proto
     elif https_port:
-        url = f"https://{lan_ip}:{https_port}"
+        base_url = f"https://{lan_ip}:{https_port}"
         protocol = "https"
     else:
-        url = f"http://{lan_ip}:{http_port}"
+        base_url = f"http://{lan_ip}:{http_port}"
         protocol = "http"
+
+    tok_info = get_or_create_mobile_token()
+    mobile_url = f"{base_url}/mobile?t={tok_info['token']}"
 
     qr_svg = ""
     try:
-        qr_svg = make_qr_svg(url)
+        qr_svg = make_qr_svg(mobile_url)
     except Exception:
         qr_svg = ""
 
     return {
         "lan_ip": lan_ip,
-        "url": url,
+        "url": mobile_url,
+        "base_url": base_url,
         "protocol": protocol,
         "https_port": https_port,
         "http_port": http_port,
+        "token_ttl_hours": tok_info["ttl_hours"],
         "server_mode": server_mode or bool(public_url),
         "qr_svg": qr_svg,
     }
+
+
+@app.post("/api/network/mobile/rotate")
+async def api_mobile_rotate(request: Request) -> dict[str, Any]:
+    """Revoga o QR Code anterior e gera um novo token de pareamento móvel."""
+    rotate_mobile_token()
+    return await api_mobile_connect(request)
 
 
 # ─── Configurações & Provedores ──────────────────────────────────────────────
@@ -575,6 +648,178 @@ async def api_test_provider() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Falha ao conectar: {exc}") from exc
+
+
+@app.post("/api/providers/test/{provider_id}")
+async def api_test_single_provider(provider_id: str) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await test_single_provider(provider_id, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao testar {provider_id}: {exc}") from exc
+
+
+@app.get("/api/preferences")
+async def api_get_preferences() -> dict[str, Any]:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    return mask_preferences_for_api(prefs)
+
+
+@app.put("/api/preferences")
+async def api_put_preferences(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        updated = update_preferences_from_dict(payload)
+        return mask_preferences_for_api(updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Preferências inválidas: {exc}") from exc
+
+
+@app.post("/api/preferences/reset")
+async def api_reset_preferences(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    section = str((payload or {}).get("section") or "all").strip().lower()
+    updated = reset_preferences(section=section)
+    return mask_preferences_for_api(updated)
+
+
+@app.post("/api/preferences/apply-preset")
+async def api_apply_preset(payload: dict[str, Any]) -> dict[str, Any]:
+    preset_id = str((payload or {}).get("preset") or "").strip()
+    if preset_id not in AI_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Preset inválido: {preset_id}")
+    prefs = load_preferences()
+    prefs = apply_preset_to_preferences(prefs, preset_id)
+    save_preferences(prefs)
+    return mask_preferences_for_api(prefs)
+
+
+class TtsSynthesizeRequest(BaseModel):
+    text: str
+    voice: str | None = None
+    speed: float | None = None
+    provider: str | None = None
+    local_only: bool = False
+
+
+@app.get("/api/tts/voices")
+async def api_tts_voices() -> dict[str, Any]:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    return {
+        "provider": prefs.ai.tts_provider,
+        "voice": prefs.ai.tts_voice,
+        "speed": prefs.ai.tts_speed,
+        "voices": TTS_VOICES_PTBR,
+    }
+
+
+@app.post("/api/tts/split")
+async def api_tts_split(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_text = str((payload or {}).get("text") or "")
+    return {"sentences": split_sentences(raw_text)}
+
+
+@app.post("/api/tts/synthesize")
+async def api_tts_synthesize(req: TtsSynthesizeRequest) -> Response:
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    try:
+        res = await synthesize_speech(
+            req.text,
+            cfg,
+            prefs,
+            voice=req.voice,
+            speed=req.speed,
+            provider=req.provider,
+            force_local_only=bool(req.local_only),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Erro ao sintetizar voz: {exc}") from exc
+
+    if res.get("use_browser_tts"):
+        return JSONResponse(
+            {
+                "use_browser_tts": True,
+                "clean_text": res.get("clean_text", ""),
+                "speed": res.get("speed", prefs.ai.tts_speed),
+                "provider_used": res.get("provider_used", "local_tts"),
+                "voice_used": res.get("voice_used", "browser-pt-BR"),
+            }
+        )
+    return Response(
+        content=res["audio_bytes"],
+        media_type=res.get("media_type", "audio/mpeg"),
+        headers={
+            "X-TTS-Provider": str(res.get("provider_used", "")),
+            "X-TTS-Voice": str(res.get("voice_used", "")),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/tts/test")
+async def api_tts_test(payload: dict[str, Any] | None = None) -> Response:
+    body = payload or {}
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    name = (prefs.identity.name or "AURA").strip()
+    user_part = f", {prefs.identity.user_name.strip()}" if prefs.identity.user_name.strip() else ""
+    sample_text = (
+        f"Olá{user_part}! Eu sou a {name} do Grupo CPA. "
+        "Minha voz natural está configurada e pronta para acompanhar suas reuniões."
+    )
+    req = TtsSynthesizeRequest(
+        text=str(body.get("text") or sample_text),
+        voice=body.get("voice") or None,
+        speed=float(body["speed"]) if body.get("speed") is not None else None,
+        provider=body.get("provider") or None,
+        local_only=bool(body.get("local_only", False)),
+    )
+    return await api_tts_synthesize(req)
+
+
+# ─── Perfis Vocais Locais (Identificação em 3 Camadas · Opt-in LGPD) ─────────
+
+
+@app.get("/api/voiceprints")
+async def api_list_voiceprints() -> dict[str, Any]:
+    return {"voiceprints": list_voiceprints_public()}
+
+
+@app.post("/api/voiceprints/enroll")
+async def api_enroll_voiceprint(
+    name: str = Form(...),
+    role: str = Form(""),
+    consent_given: str = Form("false"),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    consent_ok = str(consent_given).strip().lower() in ("1", "true", "yes", "sim", "on")
+    content = await file.read()
+    try:
+        profile = enroll_voiceprint(
+            name=name,
+            role=role,
+            wav_bytes=content,
+            consent_given=consent_ok,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao cadastrar voz local: {exc}") from exc
+    return {"enrolled": True, "voiceprint": profile}
+
+
+@app.delete("/api/voiceprints/{vp_id}")
+async def api_delete_voiceprint(vp_id: str) -> dict[str, Any]:
+    if not delete_voiceprint(vp_id):
+        raise HTTPException(status_code=404, detail="Perfil vocal não encontrado.")
+    return {"deleted": True, "id": vp_id}
 
 
 @app.get("/api/providers/models")
@@ -718,7 +963,7 @@ async def api_update_meeting(meeting_id: str, req: UpdateMeetingRequest) -> dict
         meeting["mode"] = req.mode
     if req.participants is not None:
         meeting["participants"] = req.participants.strip()
-    if req.lens is not None and req.lens in MEETING_LENSES:
+    if req.lens is not None and (req.lens in get_lens_map() or req.lens in MEETING_LENSES):
         meeting["lens"] = req.lens
     if req.local_only is not None:
         meeting["local_only"] = bool(req.local_only)
@@ -744,14 +989,35 @@ def _append_segment(
     text: str,
     speaker: str = "Sala",
     source: str = "live",
+    *,
+    seg_id: str | None = None,
+    channel: str = "",
+    offset_sec: float | None = None,
+    confidence: float | None = None,
+    voiceprint_id: str = "",
+    match_layer: str = "",
+    clip_file: str = "",
 ) -> dict[str, Any]:
-    seg = {
-        "id": uuid.uuid4().hex[:8],
+    seg: dict[str, Any] = {
+        "id": seg_id or uuid.uuid4().hex[:8],
         "time": datetime.now().strftime("%H:%M:%S"),
         "speaker": speaker.strip() or "Sala",
         "text": text.strip(),
         "source": source,
     }
+    if channel:
+        seg["channel"] = channel
+    if offset_sec is not None and offset_sec >= 0:
+        seg["offset_sec"] = round(float(offset_sec), 1)
+        seg["offset_mmss"] = format_offset_mmss(offset_sec)
+    if confidence is not None:
+        seg["confidence"] = round(float(confidence), 3)
+    if voiceprint_id:
+        seg["voiceprint_id"] = voiceprint_id
+    if match_layer:
+        seg["match_layer"] = match_layer
+    if clip_file:
+        seg["clip_file"] = clip_file
     meeting.setdefault("transcript", []).append(seg)
     save_meeting(meeting)
     return seg
@@ -820,24 +1086,13 @@ async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dic
         raise HTTPException(status_code=400, detail="Reunião marcada como '100% Local': envio de áudio à nuvem bloqueado.")
 
     cfg = load_config()
-    if not cfg.gemini_api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="Configure uma Gemini API Key em Configurações para transcrever arquivos de áudio.",
-        )
-
     suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
     content = await file.read()
     saved_path = save_meeting_audio(meeting, content, ext=suffix)
 
     try:
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
-        raw_text = await gemini.transcribe_audio_file(
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+        raw_text = await provider.transcribe_audio_file(
             str(saved_path), mime_type=file.content_type or "audio/mpeg"
         )
     except Exception as exc:
@@ -848,6 +1103,110 @@ async def api_upload_audio(meeting_id: str, file: UploadFile = File(...)) -> dic
         for speaker, text in _parse_transcript_lines(raw_text)
     ]
     return {"added_count": len(added), "segments": added}
+
+
+@app.post("/api/meetings/{meeting_id}/transcribe-chunk")
+async def api_transcribe_chunk(
+    meeting_id: str,
+    file: UploadFile = File(...),
+    channel: str = Form("mic"),
+    previous_tail: str = Form(""),
+    offset_sec: float = Form(-1.0),
+) -> dict[str, Any]:
+    """Recebe chunk 16 kHz mono WAV (VAD + overlap 1,5 s), identifica falante em 3 camadas e transcreve via Slot STT."""
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    if meeting.get("local_only"):
+        raise HTTPException(status_code=400, detail="Reunião 100% Local: transcrição em nuvem bloqueada.")
+
+    content = await file.read()
+    if not content or len(content) < 512:
+        return {"skipped": True, "reason": "empty"}
+
+    suffix = Path(file.filename or "chunk.wav").suffix.lower() or ".wav"
+    if suffix == ".wav" and not wav_has_speech(content):
+        return {"skipped": True, "reason": "silence"}
+
+    cfg = load_config()
+    prefs = load_preferences(cfg)
+    provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+
+    ch = (channel or "mic").strip().lower()
+    # Identificação em 3 camadas (100% local, zero biometria na nuvem)
+    speaker_info = await asyncio.to_thread(
+        identify_speaker_3_layers,
+        wav_bytes=content if suffix == ".wav" else b"",
+        channel=ch,
+        meeting_id=meeting_id,
+        user_name=prefs.identity.user_name,
+    )
+    default_speaker = speaker_info["speaker"]
+
+    # Cauda recente para guiar o Whisper e deduplicar overlap de 1,5 s
+    tail = (previous_tail or "").strip()
+    if not tail:
+        recent = [s.get("text", "") for s in (meeting.get("transcript") or [])[-2:] if s.get("text")]
+        tail = " ".join(recent).strip()
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(content)
+        tmp_path = tmp.name
+
+    try:
+        raw_text = await provider.transcribe_audio_file(
+            tmp_path,
+            mime_type=file.content_type or ("audio/wav" if suffix == ".wav" else "audio/webm"),
+            previous_tail=tail,
+            meeting_title=meeting.get("title", ""),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao transcrever bloco: {exc}") from exc
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    cleaned = strip_whisper_hallucinations(raw_text)
+    if tail and cleaned:
+        cleaned = deduplicate_overlap_text(tail, cleaned)
+    if not cleaned or len(cleaned) < 2:
+        return {"skipped": True, "reason": "empty_after_clean"}
+
+    seg_id = uuid.uuid4().hex[:8]
+    clip_file = ""
+    if speaker_info.get("save_clip") and suffix == ".wav":
+        clip_file = await asyncio.to_thread(save_segment_clip_wav, meeting_id, seg_id, content)
+
+    seg = _append_segment(
+        meeting,
+        text=cleaned,
+        speaker=default_speaker,
+        source=f"live_{ch}",
+        seg_id=seg_id,
+        channel=ch,
+        offset_sec=offset_sec if offset_sec >= 0 else None,
+        confidence=speaker_info.get("confidence"),
+        voiceprint_id=speaker_info.get("voiceprint_id", ""),
+        match_layer=speaker_info.get("match_layer", ""),
+        clip_file=clip_file,
+    )
+    return {
+        "skipped": False,
+        "segment": seg,
+        "text": cleaned,
+        "provider": getattr(provider, "last_provider_used", provider.name),
+    }
+
+
+@app.get("/api/meetings/{meeting_id}/clips/{clip_name}")
+async def api_get_segment_clip(meeting_id: str, clip_name: str) -> FileResponse:
+    """Serve clipe curto de 3 segundos de um visitante para identificação e renomeação em 1 clique."""
+    clip_path = get_segment_clip_path(meeting_id, clip_name)
+    if not clip_path:
+        raise HTTPException(status_code=404, detail="Clipe de áudio não encontrado.")
+    return FileResponse(str(clip_path), media_type="audio/wav", filename=clip_name)
 
 
 @app.websocket("/ws/live-transcribe/{meeting_id}")
@@ -1103,20 +1462,13 @@ async def api_reprocess_meeting(meeting_id: str, req: ReprocessRequest) -> dict[
         audio_bytes = read_meeting_audio_bytes(meeting)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Nenhum áudio gravado salvo para esta reunião.")
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para retranscrever o áudio.")
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
         suffix = Path(meeting.get("audio_file") or "audio.webm").suffix or ".webm"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(audio_bytes)
             tmp_path = tmp.name
         try:
-            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type="audio/webm")
+            raw_text = await provider.transcribe_audio_file(tmp_path, mime_type="audio/webm")
         finally:
             try:
                 os.unlink(tmp_path)
@@ -1327,23 +1679,16 @@ async def api_aura_upload(
 
     # 2. Áudio -> cria reunião no cofre ativo e transcreve automaticamente
     if ext in AUDIO_EXTS:
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure a Gemini API Key para transcrever áudios.")
         meeting = create_meeting(title=Path(filename).stem.replace("_", " "), vault_id=vault_id)
         saved_audio = save_meeting_audio(meeting, content, ext=ext)
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
         # Se cofre criptografado, descriptografa temporariamente para enviar ao transcriber
         raw_audio_bytes = read_meeting_audio_bytes(meeting) or content
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp.write(raw_audio_bytes)
             tmp_path = tmp.name
         try:
-            raw_text = await gemini.transcribe_audio_file(tmp_path, mime_type=f"audio/{ext.lstrip('.') or 'webm'}")
+            raw_text = await provider.transcribe_audio_file(tmp_path, mime_type=f"audio/{ext.lstrip('.') or 'webm'}")
         finally:
             try:
                 os.unlink(tmp_path)
@@ -1675,17 +2020,10 @@ async def api_sharepoint_import(req: SharePointImportRequest) -> dict[str, Any]:
     from services.sharepoint_hub import AUDIO_EXTS, DOC_EXTS
 
     if ext in AUDIO_EXTS:
-        if not cfg.gemini_api_key:
-            raise HTTPException(status_code=400, detail="Configure sua Gemini API Key para transcrever áudios.")
         content = file_path.read_bytes()
         saved_audio = save_meeting_audio(meeting, content, ext=ext)
-        gemini = GeminiProvider(
-            api_key=cfg.gemini_api_key,
-            live_model=cfg.gemini_live_model,
-            deep_model=cfg.gemini_deep_model,
-            transcribe_model=cfg.gemini_transcribe_model,
-        )
-        raw_text = await gemini.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
+        provider = get_provider(cfg, local_only=bool(meeting.get("local_only")))
+        raw_text = await provider.transcribe_audio_file(str(saved_audio), mime_type=f"audio/{ext.lstrip('.')}")
         added = [
             _append_segment(meeting, text=text, speaker=speaker, source="sharepoint")
             for speaker, text in _parse_transcript_lines(raw_text)
@@ -1844,6 +2182,339 @@ async def api_clip_delete(clip_id: str) -> dict[str, Any]:
     if not delete_quick_clip(clip_id):
         raise HTTPException(status_code=404, detail="Item não encontrado.")
     return {"deleted": True, "id": clip_id}
+
+
+# ─── Fase 6: AURA Meet (Sala Multiplayer + Speaker Lock delta_db 150ms) ──────
+
+
+class MeetRoomCreateRequest(BaseModel):
+    meeting_id: str
+    host_name: str = ""
+
+
+class MeetRoomJoinRequest(BaseModel):
+    name: str
+    role: str = ""
+    device: str = "Celular"
+
+
+class MeetAudioLevelRequest(BaseModel):
+    peer_id: str
+    rms_db: float
+    now_ms: float | None = None
+
+
+class MeetSpeakRequest(BaseModel):
+    peer_id: str
+    text: str
+    offset_sec: float | None = None
+
+
+class ForMeRequest(BaseModel):
+    user_name: str = ""
+    focus: str = ""
+
+
+class A2ANegotiateRequest(BaseModel):
+    peer_bundles: list[dict[str, Any]] = []
+    duration_minutes: int = 60
+    days: int = 5
+    work_start: str = "09:00"
+    work_end: str = "18:00"
+    skip_weekends: bool = True
+
+
+class A2ABookRequest(BaseModel):
+    title: str
+    date: str
+    time: str
+    participants: str = ""
+    notes: str = ""
+    discreet: bool = False
+
+
+async def _broadcast_meet_event(room: Any, payload: dict[str, Any]) -> None:
+    dead = []
+    for ws in list(room.sockets):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        room.sockets.discard(ws)
+
+
+@app.post("/api/meet/rooms")
+async def api_create_meet_room(req: MeetRoomCreateRequest, request: Request) -> dict[str, Any]:
+    meeting = load_meeting(req.meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    prefs = load_preferences()
+    host = (req.host_name or prefs.identity.user_name or "Anfitrião").strip()
+    room, host_peer = create_meet_room(
+        meeting_id=meeting["id"],
+        title=meeting.get("title", "Reunião AURA Meet"),
+        host_name=host,
+    )
+    mob_info = await api_mobile_connect(request)
+    base_url = mob_info.get("base_url") or mob_info.get("url", "").split("/mobile")[0]
+    tok_part = mob_info.get("url", "").split("?t=")[-1] if "?t=" in mob_info.get("url", "") else ""
+    join_url = f"{base_url}/mobile?room={room.code}" + (f"&t={tok_part}" if tok_part else "")
+    qr_svg = ""
+    try:
+        qr_svg = make_qr_svg(join_url)
+    except Exception:
+        qr_svg = ""
+
+    return {
+        "room": room.to_public_dict(),
+        "host_peer": host_peer,
+        "join_url": join_url,
+        "qr_svg": qr_svg,
+    }
+
+
+@app.get("/api/meet/rooms")
+async def api_list_meet_rooms() -> dict[str, Any]:
+    return {"rooms": list_meet_rooms()}
+
+
+@app.get("/api/meet/rooms/{code}")
+async def api_get_meet_room(code: str) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    return {"room": room.to_public_dict(), "bundle": room.bundle}
+
+
+@app.post("/api/meet/rooms/{code}/join")
+async def api_join_meet_room(code: str, req: MeetRoomJoinRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada ou já encerrada.")
+    peer = room.add_participant(name=req.name, role=req.role, device=req.device, is_host=False)
+    state_dict = room.to_public_dict()
+    await _broadcast_meet_event(room, {"type": "participant_joined", "peer": peer, "room": state_dict})
+    return {"peer": peer, "room": state_dict}
+
+
+@app.post("/api/meet/rooms/{code}/audio-level")
+async def api_meet_audio_level(code: str, req: MeetAudioLevelRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    peer = room.participants.get(req.peer_id)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Participante não está nesta sala.")
+    peer["db_level"] = round(float(req.rms_db), 1)
+    peer["last_seen"] = datetime.now().isoformat(timespec="seconds")
+    lock = room.arbitrator.update_level(req.peer_id, req.rms_db, now_ms=req.now_ms)
+    holder_id = lock.get("holder_peer_id")
+    holder_name = (room.participants.get(holder_id) or {}).get("name") if holder_id else None
+    lock_payload = {**lock, "holder_name": holder_name}
+    await _broadcast_meet_event(room, {"type": "speaker_lock", "speaker_lock": lock_payload})
+    return {"speaker_lock": lock_payload, "has_lock": holder_id == req.peer_id}
+
+
+@app.post("/api/meet/rooms/{code}/speak")
+async def api_meet_speak(code: str, req: MeetSpeakRequest) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room or not room.active:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    peer = room.participants.get(req.peer_id)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Participante não encontrado na sala.")
+    if not room.arbitrator.can_peer_speak(req.peer_id):
+        return {"accepted": False, "reason": "speaker_lock_held_by_other", "speaker_lock": room.arbitrator.status()}
+
+    meeting = load_meeting(room.meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião da sala não encontrada.")
+    seg = _append_segment(
+        meeting,
+        text=req.text,
+        speaker=peer["name"],
+        source="aura_meet",
+        channel="meet",
+        offset_sec=req.offset_sec,
+        confidence=1.0,
+        match_layer="aura_meet_lock",
+    )
+    await _broadcast_meet_event(room, {"type": "transcript_segment", "segment": seg})
+    return {"accepted": True, "segment": seg}
+
+
+@app.post("/api/meet/rooms/{code}/close")
+async def api_close_meet_room(code: str) -> dict[str, Any]:
+    room = get_meet_room(code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala AURA Meet não encontrada.")
+    room.active = False
+    meeting = load_meeting(room.meeting_id)
+    bundle = build_meeting_bundle(meeting, room_code=room.code) if meeting else None
+    room.bundle = bundle
+    await _broadcast_meet_event(room, {"type": "bundle_ready", "room": room.to_public_dict(), "bundle": bundle})
+    return {"closed": True, "room": room.to_public_dict(), "bundle": bundle}
+
+
+@app.websocket("/ws/meet/{code}")
+async def ws_meet_room(websocket: WebSocket, code: str) -> None:
+    room = get_meet_room(code)
+    if not room:
+        await websocket.close(code=4404, reason="Room not found")
+        return
+    await websocket.accept()
+    room.sockets.add(websocket)
+    try:
+        await websocket.send_json({"type": "room_state", "room": room.to_public_dict()})
+        while True:
+            msg = await websocket.receive_json()
+            kind = msg.get("type")
+            if kind == "audio_level" and msg.get("peer_id"):
+                pid = str(msg["peer_id"])
+                if pid in room.participants:
+                    db = float(msg.get("rms_db", -100.0))
+                    room.participants[pid]["db_level"] = round(db, 1)
+                    lock = room.arbitrator.update_level(pid, db)
+                    hid = lock.get("holder_peer_id")
+                    hname = (room.participants.get(hid) or {}).get("name") if hid else None
+                    await _broadcast_meet_event(room, {"type": "speaker_lock", "speaker_lock": {**lock, "holder_name": hname}})
+            elif kind == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        room.sockets.discard(websocket)
+
+
+# ─── Fase 7: Pacote MeetingBundle + Aba Privada "Para Mim" ───────────────────
+
+
+@app.get("/api/meetings/{meeting_id}/bundle")
+async def api_export_meeting_bundle(meeting_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    return build_meeting_bundle(meeting)
+
+
+@app.post("/api/meetings/import-bundle")
+async def api_import_meeting_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(bundle, dict) or not (bundle.get("title") or bundle.get("transcript") or bundle.get("final_minutes_markdown")):
+        raise HTTPException(status_code=400, detail="Pacote MeetingBundle inválido.")
+    meeting = create_meeting(
+        title=f"{bundle.get('title', 'Reunião Importada')} (Meet)",
+        mode="aura_meet",
+        participants=", ".join(bundle.get("participants") or []),
+        lens=bundle.get("lens") or "geral",
+    )
+    meeting["transcript"] = list(bundle.get("transcript") or [])
+    if bundle.get("summary") or bundle.get("resolutions") or bundle.get("action_items"):
+        meeting["live_analysis"] = {
+            "summary": bundle.get("summary") or "",
+            "resolutions": bundle.get("resolutions") or [],
+            "action_items": bundle.get("action_items") or [],
+            "topics": bundle.get("topics") or [],
+            "ideas": bundle.get("ideas") or [],
+            "updated_at": datetime.now().strftime("%H:%M:%S"),
+        }
+    if bundle.get("final_minutes_markdown"):
+        meeting["final_minutes"] = {
+            "markdown": bundle["final_minutes_markdown"],
+            "executive_summary": bundle.get("summary") or "",
+            "resolutions": bundle.get("resolutions") or [],
+            "action_items": bundle.get("action_items") or [],
+            "generated_at": bundle.get("exported_at") or datetime.now().isoformat(timespec="seconds"),
+        }
+    if isinstance(bundle.get("deliverables"), dict):
+        meeting["deliverables"] = bundle["deliverables"]
+    save_meeting(meeting)
+    return {"imported": True, "meeting": meeting}
+
+
+@app.post("/api/meetings/{meeting_id}/for-me")
+async def api_generate_for_me(meeting_id: str, req: ForMeRequest | None = None) -> dict[str, Any]:
+    """Gera e salva apenas localmente a visão privada 'Para Mim' (nunca incluída no MeetingBundle)."""
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    cfg = load_config()
+    body = req or ForMeRequest()
+    try:
+        briefing = await generate_private_for_me_briefing(
+            meeting,
+            cfg,
+            user_name=body.user_name,
+            user_focus=body.focus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    meeting["private_for_me"] = briefing
+    save_meeting(meeting)
+    return briefing
+
+
+# ─── Fase 8: Protocolo A2A de Agendamento Cego (free_busy) ───────────────────
+
+
+@app.get("/api/a2a/free-busy")
+async def api_a2a_export_free_busy(
+    days: int = 5,
+    start_date: str | None = None,
+    work_start: str = "09:00",
+    work_end: str = "18:00",
+) -> dict[str, Any]:
+    """Exporta disponibilidade cega (somente blocos busy — ZERO títulos ou notas da Agenda)."""
+    prefs = load_preferences()
+    owner = (prefs.identity.user_name or "Minha AURA").strip()
+    return export_blind_free_busy(
+        list_agenda(),
+        owner_label=owner,
+        start_date=start_date,
+        days=days,
+        work_start=work_start,
+        work_end=work_end,
+    )
+
+
+@app.post("/api/a2a/negotiate")
+async def api_a2a_negotiate(req: A2ANegotiateRequest) -> dict[str, Any]:
+    """Cruza sua Agenda local cega com pacotes free_busy de colegas e sugere horários em comum."""
+    prefs = load_preferences()
+    owner = (prefs.identity.user_name or "Você").strip()
+    local_fb = export_blind_free_busy(
+        list_agenda(),
+        owner_label=owner,
+        days=req.days,
+        work_start=req.work_start,
+        work_end=req.work_end,
+    )
+    result = negotiate_common_slots(
+        local_fb,
+        req.peer_bundles,
+        duration_minutes=req.duration_minutes,
+        work_start=req.work_start,
+        work_end=req.work_end,
+        skip_weekends=req.skip_weekends,
+    )
+    return {**result, "local_free_busy": local_fb}
+
+
+@app.post("/api/a2a/book")
+async def api_a2a_book(req: A2ABookRequest) -> dict[str, Any]:
+    """Confirma e grava um horário negociado via A2A direto na Agenda local."""
+    item = create_agenda_item(
+        title=req.title.strip() or "Reunião AURA Meet",
+        date=req.date,
+        time=req.time,
+        kind="reuniao",
+        participants=req.participants.strip(),
+        notes=req.notes.strip() or "Agendado via A2A Free/Busy Cego",
+        discreet=req.discreet,
+    )
+    return {"booked": True, "item": item}
 
 
 # ─── Inicialização Dual (HTTP PC + HTTPS Celular LAN) ────────────────────────
