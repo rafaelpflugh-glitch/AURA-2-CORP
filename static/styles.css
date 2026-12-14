@@ -4753,3 +4753,186 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-
 
 .a2a-slot-day { font-size: 13.5px; font-weight: 700; color: var(--text); }
 .a2a-slot-time { font-size: 12.5px; color: var(--brand-text); font-weight: 600; margin-top: 2px; }
+
+/* ─── Limpeza Minimalista (Menos caixas, menos bordas coloridas, mais respiro) ─── */
+
+/* 1. AURA Home: hero sem caixa pesada + atalhos leves em pílula + foco total na conversa */
+.aura-home-shell {
+  max-width: 980px;
+  gap: 12px;
+  padding: 16px 24px 16px;
+}
+
+.aura-hero {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 2px 2px 4px !important;
+  gap: 12px;
+}
+
+.aura-hero-orb {
+  width: 42px !important;
+  height: 42px !important;
+}
+
+.aura-hero-logo {
+  width: 22px !important;
+  height: 22px !important;
+}
+
+.aura-hero-copy h1 {
+  font-size: 19px !important;
+  font-weight: 600;
+}
+
+.aura-hero-copy p {
+  font-size: 12.5px !important;
+  color: var(--text-3);
+}
+
+/* 3 cartões de resumo: discretos, sem faixa lateral chamativa; recolhem suavemente quando há chat */
+.aura-pulse-grid {
+  gap: 8px;
+}
+
+.aura-pulse-card {
+  border-left: 1px solid var(--border) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  padding: 9px 12px !important;
+  border-radius: 10px !important;
+}
+
+.aura-pulse-card:hover {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.aura-home-shell.has-chat .aura-pulse-grid {
+  display: none;
+}
+
+/* 5 ações rápidas: pílulas leves em 1 única linha limpa (sem caixas duplas nem arco-íris) */
+.aura-quick-grid {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px !important;
+}
+
+.aura-action-tile {
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px !important;
+  padding: 6px 12px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--border) !important;
+  border-left: 1px solid var(--border) !important;
+  background: rgba(255, 255, 255, 0.025) !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
+}
+
+.aura-action-tile:hover {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  transform: none !important;
+}
+
+.aura-action-tile .tile-ico {
+  width: 15px !important;
+  height: 15px !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  color: var(--text-3) !important;
+}
+
+.aura-action-tile .tile-ico svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+.aura-action-tile .tile-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aura-action-tile .tile-text strong {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--text-2) !important;
+}
+
+.aura-action-tile:hover .tile-text strong {
+  color: var(--text) !important;
+}
+
+.aura-action-tile .tile-text small {
+  display: none !important;
+}
+
+.aura-action-tile.aura-chip-wake.armed {
+  border-color: rgba(16, 185, 129, 0.45) !important;
+  background: rgba(16, 185, 129, 0.12) !important;
+}
+
+.aura-action-tile.aura-chip-wake.armed .tile-text strong {
+  color: #a7f3d0 !important;
+}
+
+/* Remove redundância na barra lateral (Falar ao vivo já está no topo e no microfone do chat) */
+.sidebar-bottom .voice-launch-btn {
+  display: none !important;
+}
+
+/* 2. SharePoint: remove barra pipeline duplicada, enxuga banner e acalma caixas vazias */
+#spFlowBar {
+  display: none !important;
+}
+
+#spBanner {
+  padding: 10px 18px !important;
+  background: transparent !important;
+  border-bottom: 1px solid var(--border) !important;
+}
+
+#spPathHint {
+  display: none !important;
+}
+
+#spPathLabel {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--text-2) !important;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.clip-bridge {
+  padding: 10px 18px !important;
+  background: transparent !important;
+}
+
+.sp-empty,
+.sp-empty-card {
+  background: transparent !important;
+  border: 1px dashed rgba(255, 255, 255, 0.08) !important;
+  padding: 12px 14px !important;
+  font-size: 12px !important;
+  color: var(--text-3) !important;
+}
+
+/* 3. Barra mobile com 4 colunas alinhadas (AURA | Reuniões | Agenda | SharePoint) */
+@media (max-width: 960px) {
+  .mobile-nav {
+    grid-template-columns: repeat(4, 1fr) !important;
+  }
+  .aura-quick-grid {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+}

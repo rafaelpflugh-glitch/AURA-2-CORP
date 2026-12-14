@@ -4248,6 +4248,8 @@ function renderAuraHome() {
 function renderAuraHomeFeed(history) {
   const feed = $("auraHomeFeed");
   if (!feed) return;
+  const shell = document.querySelector("#auraWorkspace .aura-home-shell");
+  if (shell) shell.classList.toggle("has-chat", Boolean(history && history.length > 0));
 
   if (!history.length) {
     feed.innerHTML = `
