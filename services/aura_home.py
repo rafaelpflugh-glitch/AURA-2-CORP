@@ -16,6 +16,11 @@ from services.preferences import get_merged_confidential_terms
 from services.privacy_shield import PrivacyShield
 from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip, scan_sharepoint
+from services.trello_bridge import (
+    add_comment as trello_add_comment,
+    create_card as trello_create_card,
+    search_cards as trello_search_cards,
+)
 from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked, lock_vault
 from storage import (
     create_agenda_item,
@@ -209,6 +214,10 @@ async def interact_with_aura(
         '7) {"action":"lock_vault"}\n'
         '8) {"action":"open_view","view":"meetings|agenda|sharepoint|voice|radar|knowledge"}\n'
         '9) {"action":"ask_knowledge","query":"pergunta para buscar nos manuais, POPs, propostas e documentos do SharePoint (Cérebro CPA)"}\n'
+        '10) {"action":"trello_create_card","name":"título do cartão","desc":"descrição/detalhes"}\n'
+        '11) {"action":"trello_search_cards","query":"termo, cliente, modelo ou série para buscar no Trello"}\n'
+        '12) {"action":"trello_comment_card","query":"nome/série do cartão","text":"texto do comentário"}\n'
+        f"TRELLO CONECTADO: {'SIM' if (cfg.trello_api_key and cfg.trello_token) else 'NÃO (oriente configurar em Minha AURA -> Integração Trello)'}\n"
         "Regras:\n"
         "- Converta datas relativas ('hoje', 'amanhã', 'terça de tarde') para YYYY-MM-DD e HH:MM usando a data atual.\n"
         "- Se o usuário apenas conversar ou pedir uma ideia/estratégia/resumo do dia, responda direto SEM bloco aura-actions.\n"
@@ -394,6 +403,101 @@ async def interact_with_aura(
                         })
                 except Exception:
                     pass
+
+            elif atype == "trello_create_card":
+                c_name = str(act.get("name") or "").strip()
+                c_desc = str(act.get("desc") or "").strip()
+                if c_name:
+                    try:
+                        tc = await trello_create_card(
+                            cfg.trello_api_key,
+                            cfg.trello_token,
+                            list_id=cfg.trello_default_list_id,
+                            name=c_name,
+                            desc=c_desc,
+                        )
+                        cards.append({
+                            "kind": "trello",
+                            "title": f"Trello · {tc['name']}",
+                            "subtitle": "Cartão criado na lista padrão do quadro",
+                            "cta_label": "Abrir no Trello",
+                            "cta_action": "open_url",
+                            "cta_target": tc.get("url", ""),
+                        })
+                    except Exception as exc:
+                        cards.append({
+                            "kind": "warning",
+                            "title": "Trello não configurado ou indisponível",
+                            "subtitle": str(exc)[:140],
+                        })
+
+            elif atype == "trello_search_cards":
+                q_tr = str(act.get("query") or "").strip()
+                try:
+                    found = await trello_search_cards(
+                        cfg.trello_api_key,
+                        cfg.trello_token,
+                        query=q_tr,
+                        board_id=cfg.trello_board_id,
+                        limit=4,
+                    )
+                    if found:
+                        for fc in found:
+                            cards.append({
+                                "kind": "trello",
+                                "title": fc["name"],
+                                "subtitle": (fc.get("list_name") or "Trello") + (f" · {fc['desc'][:90]}" if fc.get("desc") else ""),
+                                "cta_label": "Abrir no Trello",
+                                "cta_action": "open_url",
+                                "cta_target": fc.get("url", ""),
+                            })
+                    else:
+                        cards.append({
+                            "kind": "warning",
+                            "title": "Nenhum cartão encontrado no Trello",
+                            "subtitle": f"Busca: \"{q_tr}\"",
+                        })
+                except Exception as exc:
+                    cards.append({
+                        "kind": "warning",
+                        "title": "Trello indisponível",
+                        "subtitle": str(exc)[:140],
+                    })
+
+            elif atype == "trello_comment_card":
+                q_tr = str(act.get("query") or "").strip()
+                c_txt = str(act.get("text") or "").strip()
+                if q_tr and c_txt:
+                    try:
+                        found = await trello_search_cards(
+                            cfg.trello_api_key,
+                            cfg.trello_token,
+                            query=q_tr,
+                            board_id=cfg.trello_board_id,
+                            limit=1,
+                        )
+                        if found:
+                            await trello_add_comment(cfg.trello_api_key, cfg.trello_token, found[0]["id"], c_txt)
+                            cards.append({
+                                "kind": "trello",
+                                "title": f"Comentário adicionado · {found[0]['name']}",
+                                "subtitle": c_txt[:120],
+                                "cta_label": "Abrir no Trello",
+                                "cta_action": "open_url",
+                                "cta_target": found[0].get("url", ""),
+                            })
+                        else:
+                            cards.append({
+                                "kind": "warning",
+                                "title": "Cartão não encontrado no Trello",
+                                "subtitle": f"Não encontrei cartão para \"{q_tr}\".",
+                            })
+                    except Exception as exc:
+                        cards.append({
+                            "kind": "warning",
+                            "title": "Erro ao comentar no Trello",
+                            "subtitle": str(exc)[:140],
+                        })
 
     # Salva conversa no histórico da AURA Home
     append_home_message("user", cleaned)

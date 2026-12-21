@@ -4317,12 +4317,44 @@ function renderAuraHomeFeed(history) {
             ${mermaidId ? `<div class="vision-mermaid-box" id="${mermaidId}"><span class="meta-subtle">Renderizando fluxograma…</span></div>` : ""}
             <div class="vision-card-foot">
               <span class="meta-subtle">${c.mermaid_code ? "Fluxograma extraído da foto" : c.ticket_draft ? "Chamado técnico pronto" : "Foto salva e lida"}</span>
-              ${c.cta_label ? `<button type="button" class="btn btn-primary">${escapeHtml(c.cta_label)}</button>` : ""}
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${state.config?.has_trello ? `<button type="button" class="btn btn-subtle" data-vision-trello="1">Enviar pro Trello</button>` : ""}
+                ${c.cta_label ? `<button type="button" class="btn btn-primary" data-vision-cta="1">${escapeHtml(c.cta_label)}</button>` : ""}
+              </div>
             </div>
           `;
-          const ctaBtn = vCard.querySelector(".vision-card-foot button");
+          const ctaBtn = vCard.querySelector("[data-vision-cta]");
           if (ctaBtn) {
             ctaBtn.addEventListener("click", () => handleAuraCardAction(c.cta_action, c.cta_target, c));
+          }
+          const trBtn = vCard.querySelector("[data-vision-trello]");
+          if (trBtn) {
+            trBtn.addEventListener("click", async () => {
+              trBtn.disabled = true;
+              try {
+                const descLines = [];
+                if (c.ticket_draft) descLines.push(c.ticket_draft);
+                else if (c.extracted_text) descLines.push(c.extracted_text);
+                if (c.fields?.length) {
+                  descLines.push("\n" + c.fields.map((f) => `- **${f.label}:** ${f.value}`).join("\n"));
+                }
+                const created = await api("/api/trello/cards", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    name: c.title || "Registro via AURA",
+                    desc: descLines.join("\n").trim(),
+                    clip_id: c.clip_id || "",
+                  }),
+                });
+                toast(`Cartão "${created.name}" criado no Trello${created.attached_image ? " com a foto anexada" : ""}!`, "success");
+                if (created.url) window.open(created.url, "_blank", "noopener");
+              } catch (err) {
+                toast(err.message, "error");
+              } finally {
+                trBtn.disabled = false;
+              }
+            });
           }
           cardsEl.appendChild(vCard);
 
@@ -4379,6 +4411,8 @@ async function handleAuraCardAction(action, target, cardObj = null) {
   } else if (action === "open_meeting_deliverables" && target) {
     await selectMeeting(target);
     switchLeftTab("deliverables");
+  } else if (action === "open_url" && target) {
+    window.open(target, "_blank", "noopener");
   } else if (action === "copy_text" && target) {
     try {
       await navigator.clipboard.writeText(target);
@@ -5776,6 +5810,93 @@ function bindEvents() {
   $("cfgUsageDetails")?.addEventListener("toggle", (e) => {
     if (e.target.open) refreshApiUsagePanel();
   });
+  // Integração Trello (em Minha AURA -> Avançado)
+  const loadTrelloListsForBoard = async (boardId, selectedListId = "") => {
+    const sel = $("cfgTrelloList");
+    if (!sel) return;
+    if (!boardId) {
+      sel.innerHTML = `<option value="">Selecione um quadro primeiro…</option>`;
+      return;
+    }
+    sel.innerHTML = `<option value="">Carregando listas…</option>`;
+    try {
+      const lists = await api(`/api/trello/boards/${encodeURIComponent(boardId)}/lists`);
+      sel.innerHTML =
+        `<option value="">Escolha a lista padrão…</option>` +
+        lists.map((l) => `<option value="${escapeHtml(l.id)}" ${l.id === selectedListId ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("");
+    } catch (err) {
+      sel.innerHTML = `<option value="">Erro ao carregar listas</option>`;
+      toast(err.message, "error");
+    }
+  };
+
+  const connectAndLoadTrelloBoards = async (saveKeysFirst = true) => {
+    const statusEl = $("trelloConnStatus");
+    if (statusEl) statusEl.textContent = "Conectando…";
+    try {
+      if (saveKeysFirst) {
+        const k = ($("cfgTrelloKey")?.value || "").trim();
+        const t = ($("cfgTrelloToken")?.value || "").trim();
+        const body = {};
+        if (k) body.trello_api_key = k;
+        if (t) body.trello_token = t;
+        if (Object.keys(body).length) {
+          await api("/api/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          await loadAppConfig();
+        }
+      }
+      const res = await api("/api/trello/test", { method: "POST" });
+      if (statusEl) statusEl.textContent = `Conectado: ${res.member} (${res.boards.length} quadros)`;
+      const bSel = $("cfgTrelloBoard");
+      const curBoard = state.config?.trello_board_id || "";
+      if (bSel) {
+        bSel.innerHTML =
+          `<option value="">Selecione o quadro padrão…</option>` +
+          res.boards.map((b) => `<option value="${escapeHtml(b.id)}" ${b.id === curBoard ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("");
+        if (curBoard) await loadTrelloListsForBoard(curBoard, state.config?.trello_default_list_id || "");
+      }
+      if (saveKeysFirst) toast(`Trello conectado (${res.member})!`, "success");
+    } catch (err) {
+      if (statusEl) statusEl.textContent = "Não conectado";
+      if (saveKeysFirst) toast(err.message, "error");
+    }
+  };
+
+  $("cfgTrelloDetails")?.addEventListener("toggle", async (e) => {
+    if (!e.target.open) return;
+    await loadAppConfig();
+    if ($("trelloKeyStatus")) {
+      $("trelloKeyStatus").textContent = state.config?.trello_api_key_masked ? `(salva: ${state.config.trello_api_key_masked})` : "";
+    }
+    if ($("trelloTokenStatus")) {
+      $("trelloTokenStatus").textContent = state.config?.trello_token_masked ? `(salvo: ${state.config.trello_token_masked})` : "";
+    }
+    if (state.config?.has_trello) {
+      connectAndLoadTrelloBoards(false);
+    }
+  });
+  $("btnTrelloConnect")?.addEventListener("click", () => connectAndLoadTrelloBoards(true));
+  $("cfgTrelloBoard")?.addEventListener("change", (e) => loadTrelloListsForBoard(e.target.value));
+  $("btnTrelloSaveBoard")?.addEventListener("click", async () => {
+    const boardId = $("cfgTrelloBoard")?.value || "";
+    const listId = $("cfgTrelloList")?.value || "";
+    try {
+      await api("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trello_board_id: boardId, trello_default_list_id: listId }),
+      });
+      await loadAppConfig();
+      toast("Quadro e lista padrão do Trello salvos!", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
   $("btnExportBackup")?.addEventListener("click", () => {
     window.location.href = "/api/backup/export";
     toast("Baixando backup seguro (.zip sem chaves de API)…", "success");

@@ -14,6 +14,7 @@ from config import AppConfig
 from services.knowledge_base import search_knowledge_chunks
 from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip
+from services.trello_bridge import create_card as trello_create_card, search_cards as trello_search_cards
 from services.usage_tracker import record_audio_usage
 from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked
 from storage import (
@@ -128,6 +129,31 @@ def _build_voice_tools() -> list[types.Tool]:
                     parameters=types.Schema(
                         type=types.Type.OBJECT,
                         properties={},
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="trello_create_card",
+                    description="Cria um novo cartão no quadro padrão do Trello configurado pelo usuário.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "name": types.Schema(type=types.Type.STRING, description="Título do cartão"),
+                            "desc": types.Schema(type=types.Type.STRING, description="Descrição ou detalhes"),
+                        },
+                        required=["name"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="trello_search_cards",
+                    description="Busca cartões abertos no Trello por nome do cliente, modelo, número de série ou título.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "query": types.Schema(type=types.Type.STRING, description="Termo de busca no Trello"),
+                        },
+                        required=["query"],
                     ),
                 ),
             ]
@@ -380,6 +406,39 @@ class GeminiLiveVoiceAssistant:
 
         return {"ok": False, "error": f"Ferramenta desconhecida: {name}"}, None
 
+    async def _execute_tool_async(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        if name == "trello_create_card":
+            try:
+                card = await trello_create_card(
+                    self.cfg.trello_api_key,
+                    self.cfg.trello_token,
+                    list_id=self.cfg.trello_default_list_id,
+                    name=str(args.get("name") or ""),
+                    desc=str(args.get("desc") or ""),
+                )
+                return {"ok": True, "card": card}, {
+                    "type": "action",
+                    "area": "trello",
+                    "label": f"Trello criado: {card['name']}",
+                }
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}, None
+
+        if name == "trello_search_cards":
+            try:
+                found = await trello_search_cards(
+                    self.cfg.trello_api_key,
+                    self.cfg.trello_token,
+                    query=str(args.get("query") or ""),
+                    board_id=self.cfg.trello_board_id,
+                    limit=5,
+                )
+                return {"ok": True, "count": len(found), "cards": found}, None
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}, None
+
+        return self._execute_tool(name, args)
+
     async def _run_session(self) -> None:
         client = genai.Client(api_key=self.cfg.gemini_api_key, http_options={"api_version": "v1beta"})
 
@@ -470,7 +529,7 @@ class GeminiLiveVoiceAssistant:
                 if msg.tool_call and msg.tool_call.function_calls:
                     responses: list[types.FunctionResponse] = []
                     for fc in msg.tool_call.function_calls:
-                        result, ui_evt = self._execute_tool(fc.name, dict(fc.args or {}))
+                        result, ui_evt = await self._execute_tool_async(fc.name, dict(fc.args or {}))
                         responses.append(
                             types.FunctionResponse(
                                 id=fc.id,

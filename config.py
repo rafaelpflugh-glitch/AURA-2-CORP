@@ -70,6 +70,12 @@ class AppConfig(BaseModel):
     sharepoint_auto_save: bool = Field(default=True)
     sharepoint_auto_flow: bool = Field(default=True)
 
+    # Integração opcional Trello (chave e token locais — nunca sobem pro Git)
+    trello_api_key: str = Field(default="")
+    trello_token: str = Field(default="")
+    trello_board_id: str = Field(default="")
+    trello_default_list_id: str = Field(default="")
+
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -95,6 +101,10 @@ def load_config() -> AppConfig:
         cfg.claude_api_key = os.getenv("ANTHROPIC_API_KEY", "")
     if not cfg.sharepoint_folder:
         cfg.sharepoint_folder = os.getenv("AURA_SHAREPOINT_FOLDER", "")
+    if not cfg.trello_api_key:
+        cfg.trello_api_key = os.getenv("TRELLO_API_KEY", "")
+    if not cfg.trello_token:
+        cfg.trello_token = os.getenv("TRELLO_TOKEN", "")
 
     return cfg
 

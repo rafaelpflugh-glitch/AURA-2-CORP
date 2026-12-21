@@ -102,6 +102,15 @@ from services.mobile_session import get_or_create_mobile_token, rotate_mobile_to
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.notifier import run_agenda_notifier_loop, send_windows_notification
 from services.radar import get_radar_snapshot, toggle_radar_item
+from services.trello_bridge import (
+    add_comment as trello_add_comment,
+    attach_file_to_card as trello_attach_file,
+    create_card as trello_create_card,
+    list_board_lists as trello_list_board_lists,
+    move_card as trello_move_card,
+    search_cards as trello_search_cards,
+    test_trello_connection,
+)
 from services.usage_tracker import get_usage_summary, reset_usage
 from services.vision_reader import analyze_image_bytes
 from services.sharepoint_hub import (
@@ -372,6 +381,25 @@ class ConfigUpdateRequest(BaseModel):
     sharepoint_folder: str | None = None
     sharepoint_auto_save: bool | None = None
     sharepoint_auto_flow: bool | None = None
+    trello_api_key: str | None = None
+    trello_token: str | None = None
+    trello_board_id: str | None = None
+    trello_default_list_id: str | None = None
+
+
+class TrelloCreateCardRequest(BaseModel):
+    name: str
+    desc: str = ""
+    list_id: str = ""
+    clip_id: str = ""
+
+
+class TrelloCommentRequest(BaseModel):
+    text: str
+
+
+class TrelloMoveRequest(BaseModel):
+    list_id: str
 
 
 class SharePointSetupRequest(BaseModel):
@@ -585,10 +613,15 @@ async def get_config() -> dict[str, Any]:
     data = cfg.model_dump()
     data["gemini_api_key_masked"] = mask_secret(cfg.gemini_api_key)
     data["claude_api_key_masked"] = mask_secret(cfg.claude_api_key)
+    data["trello_api_key_masked"] = mask_secret(cfg.trello_api_key)
+    data["trello_token_masked"] = mask_secret(cfg.trello_token)
     data["has_gemini_key"] = bool(cfg.gemini_api_key)
     data["has_claude_key"] = bool(cfg.claude_api_key)
+    data["has_trello"] = bool(cfg.trello_api_key and cfg.trello_token)
     data["gemini_api_key"] = ""
     data["claude_api_key"] = ""
+    data["trello_api_key"] = ""
+    data["trello_token"] = ""
     return data
 
 
@@ -639,7 +672,7 @@ async def update_config(payload: ConfigUpdateRequest) -> dict[str, Any]:
     updates = payload.model_dump(exclude_none=True)
 
     for key, val in updates.items():
-        if key in {"gemini_api_key", "claude_api_key"}:
+        if key in {"gemini_api_key", "claude_api_key", "trello_api_key", "trello_token"}:
             cleaned = str(val).strip()
             if cleaned and "••••" not in cleaned:
                 setattr(cfg, key, cleaned)
@@ -648,6 +681,123 @@ async def update_config(payload: ConfigUpdateRequest) -> dict[str, Any]:
 
     save_config(cfg)
     return await get_config()
+
+
+# ─── Integração Trello (Criar, Buscar, Comentar, Mover & Anexar) ────────────
+
+@app.post("/api/trello/test")
+async def api_trello_test() -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await test_trello_connection(cfg.trello_api_key, cfg.trello_token)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao conectar no Trello: {exc}") from exc
+
+
+@app.get("/api/trello/boards/{board_id}/lists")
+async def api_trello_board_lists(board_id: str) -> list[dict[str, Any]]:
+    cfg = load_config()
+    try:
+        return await trello_list_board_lists(cfg.trello_api_key, cfg.trello_token, board_id)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/trello/cards")
+async def api_trello_cards(q: str = "") -> list[dict[str, Any]]:
+    cfg = load_config()
+    try:
+        return await trello_search_cards(
+            cfg.trello_api_key,
+            cfg.trello_token,
+            query=q,
+            board_id=cfg.trello_board_id,
+        )
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/trello/cards")
+async def api_trello_create_card(req: TrelloCreateCardRequest) -> dict[str, Any]:
+    cfg = load_config()
+    target_list = (req.list_id or cfg.trello_default_list_id or "").strip()
+    try:
+        card = await trello_create_card(
+            cfg.trello_api_key,
+            cfg.trello_token,
+            list_id=target_list,
+            name=req.name,
+            desc=req.desc,
+        )
+        # Se veio com clip_id (ex.: foto da Visão AURA), anexa a foto automaticamente no cartão!
+        if req.clip_id:
+            clip = get_clip_by_id(req.clip_id)
+            if clip and clip.get("kind") == "image" and clip.get("stored_name"):
+                img_path = CLIPS_DIR / clip["stored_name"]
+                if img_path.is_file():
+                    await trello_attach_file(
+                        cfg.trello_api_key,
+                        cfg.trello_token,
+                        card_id=card["id"],
+                        filename=clip.get("filename") or img_path.name,
+                        content=img_path.read_bytes(),
+                        mime_type="image/png" if img_path.suffix.lower() == ".png" else "image/jpeg",
+                    )
+                    card["attached_image"] = True
+        return card
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/trello/cards/{card_id}/comment")
+async def api_trello_comment(card_id: str, req: TrelloCommentRequest) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await trello_add_comment(cfg.trello_api_key, cfg.trello_token, card_id, req.text)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/trello/cards/{card_id}/move")
+async def api_trello_move(card_id: str, req: TrelloMoveRequest) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await trello_move_card(cfg.trello_api_key, cfg.trello_token, card_id, req.list_id)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/trello/cards/{card_id}/attach")
+async def api_trello_attach(card_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    cfg = load_config()
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Arquivo vazio.")
+    try:
+        return await trello_attach_file(
+            cfg.trello_api_key,
+            cfg.trello_token,
+            card_id=card_id,
+            filename=file.filename or "anexo.bin",
+            content=content,
+            mime_type=file.content_type or "application/octet-stream",
+        )
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/providers/test")
@@ -1646,6 +1796,7 @@ async def api_aura_upload(
                 "title": vision.get("title") or filename,
                 "subtitle": clip_note,
                 "image_url": img_url,
+                "clip_id": clip["id"],
                 "fields": vision.get("fields") or [],
                 "diagnosis_steps": vision.get("diagnosis_steps") or [],
                 "mermaid_code": vision.get("mermaid_code") or "",

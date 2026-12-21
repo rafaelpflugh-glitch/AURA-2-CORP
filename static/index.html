@@ -947,6 +947,45 @@
             </div>
           </details>
 
+          <details class="cfg-usage-details" id="cfgTrelloDetails">
+            <summary>Integração Trello (criar, buscar, comentar e anexar fotos)</summary>
+            <div class="cfg-usage-body">
+              <span class="meta-subtle">
+                Conecte seu Trello para criar e consultar cartões direto pela AURA (texto, voz ou foto).
+                Gere sua API Key e Token em <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener">trello.com/power-ups/admin</a>.
+              </span>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Trello API Key <small id="trelloKeyStatus"></small></span>
+                  <input type="password" id="cfgTrelloKey" placeholder="Cole sua API Key (vazio mantém atual)" />
+                </label>
+                <label class="field">
+                  <span>Trello Token <small id="trelloTokenStatus"></small></span>
+                  <input type="password" id="cfgTrelloToken" placeholder="Cole seu Token (vazio mantém atual)" />
+                </label>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Quadro padrão</span>
+                  <select id="cfgTrelloBoard">
+                    <option value="">Clique em "Conectar" para listar quadros…</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Lista padrão (para novos cartões)</span>
+                  <select id="cfgTrelloList">
+                    <option value="">Selecione um quadro primeiro…</option>
+                  </select>
+                </label>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" id="btnTrelloConnect">Conectar e carregar quadros</button>
+                <button type="button" class="btn btn-subtle" id="btnTrelloSaveBoard">Salvar quadro/lista</button>
+                <span class="meta-subtle" id="trelloConnStatus"></span>
+              </div>
+            </div>
+          </details>
+
           <details class="cfg-usage-details" id="cfgBackupDetails">
             <summary>Backup &amp; Migração Segura (.zip sem chaves de API)</summary>
             <div class="cfg-usage-body">
