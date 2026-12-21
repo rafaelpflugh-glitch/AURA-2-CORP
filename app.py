@@ -100,6 +100,7 @@ from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
+from services.notifier import run_agenda_notifier_loop, send_windows_notification
 from services.radar import get_radar_snapshot, toggle_radar_item
 from services.usage_tracker import get_usage_summary, reset_usage
 from services.vision_reader import analyze_image_bytes
@@ -599,6 +600,16 @@ async def api_usage_summary() -> dict[str, Any]:
 @app.post("/api/usage/reset")
 async def api_usage_reset() -> dict[str, Any]:
     return reset_usage()
+
+
+@app.post("/api/notifications/test")
+async def api_test_notification() -> dict[str, Any]:
+    sent = await asyncio.to_thread(
+        send_windows_notification,
+        "AURA 2 CORP · Notificações ativas",
+        "Seus lembretes da Agenda aparecerão aqui 15 min antes e no horário exato.",
+    )
+    return {"windows_sent": sent}
 
 
 @app.get("/api/backup/export")
@@ -2602,11 +2613,13 @@ async def _serve_all() -> None:
 
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(run_auto_flow_watcher(stop_event))
+    notifier_task = asyncio.create_task(run_agenda_notifier_loop(stop_event))
     try:
         await asyncio.gather(*(srv.serve() for srv in servers))
     finally:
         stop_event.set()
         watcher_task.cancel()
+        notifier_task.cancel()
 
 
 if __name__ == "__main__":

@@ -220,7 +220,7 @@ async function bootAppData() {
     if (state.currentMeeting) renderCurrentMeeting();
   }
   switchMainView("aura");
-  setInterval(updateUpcomingReminder, 60000);
+  setInterval(updateUpcomingReminder, 25000);
   setInterval(() => refreshSharePoint(true), 45000);
 }
 
@@ -5052,6 +5052,43 @@ async function refreshAgenda() {
   }
 }
 
+function requestBrowserNotificationsIfNeeded() {
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
+function fireBrowserAgendaAlert(item, diffMin, stage) {
+  const dedupKey = `aura_notified::${item.id}::${item.date}::${item.time}::${stage}`;
+  try {
+    if (localStorage.getItem(dedupKey)) return;
+    localStorage.setItem(dedupKey, String(Date.now()));
+  } catch (_) {}
+
+  const title = stage === "now" ? "AURA · Lembrete agora" : `AURA · Em ${Math.max(1, diffMin)} min`;
+  const body = item.discreet
+    ? `Compromisso agendado (${item.time})`
+    : `${item.time} — ${item.title}`;
+
+  if (typeof playWakeChime === "function") playWakeChime();
+  toast(`${title}: ${body}`, "info");
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      const n = new Notification(title, {
+        body,
+        icon: "/static/icon-192.png",
+        tag: dedupKey,
+      });
+      n.onclick = () => {
+        window.focus();
+        switchMainView("agenda");
+      };
+    } catch (_) {}
+  }
+}
+
 function updateUpcomingReminder() {
   const chip = $("reminderChip");
   const now = new Date();
@@ -5068,6 +5105,11 @@ function updateUpcomingReminder() {
     if (diffMin >= -10 && diffMin <= 60 && diffMin < soonDiff) {
       soonDiff = diffMin;
       soon = item;
+    }
+    if (diffMin >= -5 && diffMin <= 0) {
+      fireBrowserAgendaAlert(item, diffMin, "now");
+    } else if (diffMin >= 1 && diffMin <= 15) {
+      fireBrowserAgendaAlert(item, diffMin, "15min");
     }
   }
 
@@ -5585,7 +5627,10 @@ function bindEvents() {
 
   // Navegação & Agenda
   $("navMeetings").addEventListener("click", () => switchMainView("meetings"));
-  $("navAgenda").addEventListener("click", () => switchMainView("agenda"));
+  $("navAgenda").addEventListener("click", () => {
+    requestBrowserNotificationsIfNeeded();
+    switchMainView("agenda");
+  });
   $("navSharePoint").addEventListener("click", () => switchMainView("sharepoint"));
   document.querySelectorAll("[data-mob-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchMainView(btn.dataset.mobView));
