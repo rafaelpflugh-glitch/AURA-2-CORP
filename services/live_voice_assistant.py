@@ -376,7 +376,12 @@ class GeminiLiveVoiceAssistant:
 
         if name == "search_cpa_knowledge":
             query = str(args.get("query") or "").strip()
-            hits = search_knowledge_chunks(query, self.cfg.sharepoint_folder, top_k=4)
+            hits = search_knowledge_chunks(
+                query,
+                self.cfg.sharepoint_folder,
+                top_k=4,
+                knowledge_folders=self.cfg.knowledge_folders,
+            )
             if not hits:
                 return {"ok": True, "found": False, "message": "Nenhum trecho encontrado nos documentos do Cérebro CPA."}, None
             results = [

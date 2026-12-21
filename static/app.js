@@ -4318,6 +4318,7 @@ function renderAuraHomeFeed(history) {
             <div class="vision-card-foot">
               <span class="meta-subtle">${c.mermaid_code ? "Fluxograma extraído da foto" : c.ticket_draft ? "Chamado técnico pronto" : "Foto salva e lida"}</span>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <a class="btn-wa" href="https://wa.me/?text=${encodeURIComponent(c.ticket_draft || `${c.title || 'Análise AURA'}: ${c.extracted_text || c.subtitle || ''}`)}" target="_blank" rel="noopener">WhatsApp</a>
                 ${state.config?.has_trello ? `<button type="button" class="btn btn-subtle" data-vision-trello="1">Enviar pro Trello</button>` : ""}
                 ${c.cta_label ? `<button type="button" class="btn btn-primary" data-vision-cta="1">${escapeHtml(c.cta_label)}</button>` : ""}
               </div>
@@ -4538,22 +4539,68 @@ async function openKnowledgeModal() {
 async function refreshKnowledgeDocs() {
   try {
     const info = await api("/api/knowledge");
-    $("kbModalSub").textContent = `${info.doc_count} documento(s) indexados (${info.chunk_count} trechos) · respostas sempre citando arquivo e página/aba`;
+    $("kbModalSub").textContent = `${info.doc_count} documento(s) catalogados (${info.deep_count || 0} lidos em profundidade · ${info.chunk_count} trechos) · citação exata`;
+
+    // Pastas de rede/locais conectadas
+    const fBox = $("kbFoldersList");
+    if (fBox) {
+      const folders = info.folders || [];
+      if (!folders.length) {
+        fBox.innerHTML = `<span class="meta-subtle">Nenhuma pasta extra conectada (ex.: W:\\TEC\\05_Manuais Tecnicos).</span>`;
+      } else {
+        fBox.innerHTML = "";
+        for (const f of folders) {
+          const pill = document.createElement("span");
+          pill.className = "vault-pill enc";
+          pill.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:11.5px;";
+          pill.innerHTML = `<span>${escapeHtml(f)}</span><button type="button" style="background:none;border:none;color:inherit;cursor:pointer;padding:0;font-weight:700;" title="Desconectar pasta">✕</button>`;
+          pill.querySelector("button").addEventListener("click", async () => {
+            if (!confirm(`Remover pasta "${f}" do Cérebro CPA?`)) return;
+            await api(`/api/knowledge/folders?folder=${encodeURIComponent(f)}`, { method: "DELETE" });
+            await refreshKnowledgeDocs();
+            toast("Pasta removida do índice.", "info");
+          });
+          fBox.appendChild(pill);
+        }
+      }
+    }
+
+    // Progresso da indexação em segundo plano
+    const prog = $("kbSyncProgress");
+    const st = info.sync_status || {};
+    if (prog) {
+      if (st.syncing) {
+        prog.textContent = st.phase === "cataloging"
+          ? `Mapeando pastas de manuais… (${st.cataloged || 0} encontrados)`
+          : `Lendo manuais em segundo plano: ${st.deep_indexed || 0}/${st.cataloged || info.doc_count} (${st.current_file || "…"}) — já pode pesquisar!`;
+        clearTimeout(window._kbPollTimer);
+        window._kbPollTimer = setTimeout(() => {
+          if (!$("knowledgeModal")?.classList.contains("hidden")) refreshKnowledgeDocs();
+        }, 2500);
+      } else if (st.last_sync_at) {
+        prog.textContent = `Última sincronização: ${st.last_sync_at}${st.last_error ? ` · aviso: ${st.last_error}` : ""}`;
+      } else {
+        prog.textContent = "";
+      }
+    }
+
     const list = $("kbDocsList");
     if (!info.docs.length) {
-      list.innerHTML = `<div class="meeting-empty-vault">Nenhum documento indexado ainda. Suba manuais, planilhas de Part Numbers ou POPs acima!</div>`;
+      list.innerHTML = `<div class="meeting-empty-vault">Nenhum documento indexado ainda. Conecte uma pasta de manuais acima ou suba um arquivo!</div>`;
       return;
     }
     list.innerHTML = "";
     for (const d of info.docs) {
       const row = document.createElement("div");
       row.className = "kb-doc-row";
+      const displayTitle = d.folder ? `${d.folder} / ${d.name}` : d.name;
+      const statusBadge = d.deep_indexed ? `${d.chunks} trechos` : "catalogado (lê sob demanda)";
       row.innerHTML = `
         <div style="min-width:0;flex:1;">
-          <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.name)}</div>
-          <div class="meta-subtle">${escapeHtml(d.origin)} · ${d.chunks} trechos · ${d.size_kb} KB</div>
+          <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(displayTitle)}</div>
+          <div class="meta-subtle">${escapeHtml(d.origin)} · ${statusBadge} · ${d.size_kb} KB</div>
         </div>
-        ${d.can_delete ? `<button type="button" class="btn-link" data-del-kb="${escapeHtml(d.name)}">Remover</button>` : `<span class="vault-pill">SharePoint</span>`}
+        ${d.can_delete ? `<button type="button" class="btn-link" data-del-kb="${escapeHtml(d.name)}">Remover</button>` : `<span class="vault-pill">${escapeHtml(d.origin)}</span>`}
       `;
       const delBtn = row.querySelector("[data-del-kb]");
       if (delBtn) {
@@ -5934,6 +5981,44 @@ function bindEvents() {
 
   $("qaOpenKnowledge")?.addEventListener("click", openKnowledgeModal);
   $("btnCloseKnowledge")?.addEventListener("click", () => $("knowledgeModal")?.classList.add("hidden"));
+  $("btnKbAddFolder")?.addEventListener("click", async () => {
+    const manualPath = prompt("Digite o caminho da pasta de manuais (ex.: W:\\TEC\\05_Manuais Tecnicos) ou deixe vazio para abrir o seletor do Windows:");
+    if (manualPath === null) return;
+    try {
+      const res = await api("/api/knowledge/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder: manualPath.trim(), pick: !manualPath.trim() }),
+      });
+      if (!res.cancelled) {
+        toast(`Pasta conectada! Indexando manuais em segundo plano…`, "success");
+        await refreshKnowledgeDocs();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+  $("btnKbSyncNow")?.addEventListener("click", async () => {
+    try {
+      await api("/api/knowledge/sync", { method: "POST" });
+      toast("Reindexação iniciada em segundo plano!", "info");
+      await refreshKnowledgeDocs();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+  $("btnShareMinutesWa")?.addEventListener("click", () => {
+    $("minutesExportDropdown")?.classList.add("hidden");
+    const m = state.currentMeeting;
+    const md = (m?.final_minutes?.markdown || "").trim();
+    if (!md) {
+      toast("Gere a Ata Final primeiro.", "info");
+      return;
+    }
+    const cleanText = md.replace(/[#*`]/g, "").slice(0, 1800);
+    const msg = `*${m.title || "Ata de Reunião — Grupo CPA"}*\n\n${cleanText}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+  });
   $("kbAskForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     askKnowledgeSubmit($("kbAskInput")?.value || "");

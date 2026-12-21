@@ -106,7 +106,7 @@ def get_home_snapshot(vault_id: str, cfg: AppConfig) -> dict[str, Any]:
     sp = scan_sharepoint(cfg.sharepoint_folder) if cfg.sharepoint_folder else {"inbox": [], "configured": False}
     inbox_count = len(sp.get("inbox") or [])
     radar_snap = get_radar_snapshot(vid)
-    kb_info = list_knowledge_docs(cfg.sharepoint_folder)
+    kb_info = list_knowledge_docs(cfg.sharepoint_folder, cfg.knowledge_folders)
 
     # Frase viva e humana resumindo o momento
     highlights: list[str] = []

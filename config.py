@@ -70,6 +70,9 @@ class AppConfig(BaseModel):
     sharepoint_auto_save: bool = Field(default=True)
     sharepoint_auto_flow: bool = Field(default=True)
 
+    # Pastas extras de Manuais / Rede indexadas pelo Cérebro CPA (ex.: W:\TEC\05_Manuais Tecnicos)
+    knowledge_folders: list[str] = Field(default_factory=list)
+
     # Integração opcional Trello (chave e token locais — nunca sobem pro Git)
     trello_api_key: str = Field(default="")
     trello_token: str = Field(default="")

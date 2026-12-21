@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -95,6 +95,7 @@ from services.knowledge_base import (
     delete_knowledge_upload,
     list_knowledge_docs,
     save_knowledge_upload,
+    start_background_sync,
 )
 from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
@@ -321,6 +322,11 @@ class KnowledgeAskRequest(BaseModel):
     question: str
 
 
+class KnowledgeFolderRequest(BaseModel):
+    folder: str = ""
+    pick: bool = False
+
+
 class VisionSaveFlowchartRequest(BaseModel):
     title: str
     summary: str = ""
@@ -451,6 +457,38 @@ async def pwa_manifest() -> FileResponse:
 @app.get("/sw.js")
 async def pwa_service_worker() -> FileResponse:
     return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+
+
+@app.post("/share-target")
+async def pwa_share_target(
+    request: Request,
+    title: str = Form(default=""),
+    text: str = Form(default=""),
+    url: str = Form(default=""),
+    file: UploadFile | None = File(default=None),
+) -> RedirectResponse:
+    """Recebe áudio, foto, PDF ou texto compartilhado direto do WhatsApp (Android PWA Share Target)."""
+    if is_auth_enabled() and not is_request_authenticated(request):
+        return RedirectResponse(url="/?auth_needed=1", status_code=303)
+
+    if file and file.filename:
+        try:
+            await api_aura_upload(file=file, vault_id=DEFAULT_VAULT_ID, meeting_id="", instruction=text or title)
+            return RedirectResponse(url="/?shared=file", status_code=303)
+        except Exception:
+            pass
+
+    combined = " ".join(x.strip() for x in (title, text, url) if x and x.strip()).strip()
+    if combined:
+        cfg = load_config()
+        try:
+            await interact_with_aura(combined, vault_id=DEFAULT_VAULT_ID, current_meeting_id="", cfg=cfg)
+        except Exception:
+            append_home_message("user", combined)
+            append_home_message("aura", "Recebi o conteúdo compartilhado do WhatsApp!")
+        return RedirectResponse(url="/?shared=text", status_code=303)
+
+    return RedirectResponse(url="/", status_code=303)
 
 
 @app.get("/api/auth/status")
@@ -1936,7 +1974,49 @@ async def api_toggle_radar(item_id: str, req: RadarToggleRequest) -> dict[str, A
 @app.get("/api/knowledge")
 async def api_knowledge_list() -> dict[str, Any]:
     cfg = load_config()
-    return await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+    return await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder, cfg.knowledge_folders)
+
+
+@app.post("/api/knowledge/folders")
+async def api_knowledge_add_folder(req: KnowledgeFolderRequest) -> dict[str, Any]:
+    cfg = load_config()
+    folder = (req.folder or "").strip()
+    if req.pick and not folder:
+        try:
+            folder = await asyncio.to_thread(pick_windows_folder, folder)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not folder:
+            return {"cancelled": True, "knowledge": list_knowledge_docs(cfg.sharepoint_folder, cfg.knowledge_folders)}
+
+    if not folder:
+        raise HTTPException(status_code=400, detail="Informe o caminho da pasta de manuais.")
+    if not Path(folder).expanduser().exists():
+        raise HTTPException(status_code=400, detail=f"Pasta não encontrada ou sem acesso: {folder}")
+
+    existing = list(cfg.knowledge_folders or [])
+    if folder not in existing:
+        existing.append(folder)
+        cfg.knowledge_folders = existing
+        save_config(cfg)
+    start_background_sync(cfg.sharepoint_folder, cfg.knowledge_folders)
+    return {"added": folder, "knowledge": list_knowledge_docs(cfg.sharepoint_folder, cfg.knowledge_folders)}
+
+
+@app.delete("/api/knowledge/folders")
+async def api_knowledge_remove_folder(folder: str) -> dict[str, Any]:
+    cfg = load_config()
+    cfg.knowledge_folders = [f for f in (cfg.knowledge_folders or []) if f != folder]
+    save_config(cfg)
+    start_background_sync(cfg.sharepoint_folder, cfg.knowledge_folders)
+    return {"removed": folder, "knowledge": list_knowledge_docs(cfg.sharepoint_folder, cfg.knowledge_folders)}
+
+
+@app.post("/api/knowledge/sync")
+async def api_knowledge_sync() -> dict[str, Any]:
+    cfg = load_config()
+    started = start_background_sync(cfg.sharepoint_folder, cfg.knowledge_folders)
+    return {"started": started, "knowledge": list_knowledge_docs(cfg.sharepoint_folder, cfg.knowledge_folders)}
 
 
 @app.post("/api/knowledge/upload")
@@ -1949,7 +2029,7 @@ async def api_knowledge_upload(file: UploadFile = File(...)) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     cfg = load_config()
-    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder, cfg.knowledge_folders)
     return {"uploaded": saved.name, "knowledge": info}
 
 
@@ -1958,7 +2038,7 @@ async def api_knowledge_delete(filename: str) -> dict[str, Any]:
     if not delete_knowledge_upload(filename):
         raise HTTPException(status_code=404, detail="Documento não encontrado no Cérebro CPA.")
     cfg = load_config()
-    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder)
+    info = await asyncio.to_thread(list_knowledge_docs, cfg.sharepoint_folder, cfg.knowledge_folders)
     return {"deleted": filename, "knowledge": info}
 
 
