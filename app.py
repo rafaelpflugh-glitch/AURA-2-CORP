@@ -99,6 +99,7 @@ from services.knowledge_base import (
 )
 from services.live_transcribe import GeminiLiveTranscriber
 from services.live_voice_assistant import GeminiLiveVoiceAssistant
+from services.live_translate import GeminiLiveTranslator
 from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
 from services.notifier import run_agenda_notifier_loop, send_windows_notification
@@ -1548,6 +1549,78 @@ async def ws_voice_assistant(
             pass
     finally:
         await assistant.stop()
+
+
+@app.websocket("/ws/live-translate")
+async def ws_live_translate(
+    websocket: WebSocket,
+    mode: str = "direct",
+    target_lang: str = "pt",
+    source_lang: str = "pt",
+    echo_target: str = "0",
+) -> None:
+    """Tradução simultânea de voz + legendas em tempo real (Gemini Live Translate / 3.8 Live)."""
+    if is_auth_enabled() and not is_request_authenticated(websocket):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+    await websocket.accept()
+
+    cfg = load_config()
+    if not cfg.gemini_api_key:
+        await websocket.send_json({"type": "error", "message": "Configure a Gemini API Key nas Configurações."})
+        await websocket.close()
+        return
+
+    async def on_audio(pcm_24k: bytes) -> None:
+        try:
+            await websocket.send_bytes(pcm_24k)
+        except Exception:
+            pass
+
+    async def on_event(evt: dict[str, Any]) -> None:
+        try:
+            await websocket.send_json(evt)
+        except Exception:
+            pass
+
+    translator = GeminiLiveTranslator(
+        cfg,
+        mode=mode,
+        target_lang=target_lang,
+        source_lang=source_lang,
+        echo_target=str(echo_target).strip().lower() in ("1", "true", "yes", "sim"),
+        on_audio=on_audio,
+        on_event=on_event,
+    )
+
+    try:
+        await translator.start()
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            if msg.get("bytes"):
+                await translator.send_audio(msg["bytes"])
+            elif msg.get("text"):
+                raw_txt = msg["text"]
+                if raw_txt == "STOP":
+                    break
+                try:
+                    import json as _json
+                    cmd = _json.loads(raw_txt)
+                    if cmd.get("type") == "stop":
+                        break
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "message": str(exc)})
+        except Exception:
+            pass
+    finally:
+        await translator.stop()
 
 
 # ─── Inteligência (Análise, Ata, Reprocessar, Edição Inline, Resoluções, Chat)

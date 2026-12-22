@@ -3021,6 +3021,254 @@ function openVoiceLiveModal() {
   }
 }
 
+// ─── Tradução Simultânea ao Vivo (Gemini Live Translate / 3.8 Live) ──────────
+
+const translateLive = {
+  ws: null,
+  audioCtx: null,
+  playCtx: null,
+  processor: null,
+  streams: [],
+  nextPlayTime: 0,
+  activeSources: [],
+  connected: false,
+  mode: "direct", // "direct" (Tudo -> Idioma) | "bilateral" (PT <-> Idioma)
+  speakAudio: true,
+  currentEntryEl: null,
+  entries: [], // { orig, trans }
+};
+
+function stopTranslateAudioPlayback() {
+  translateLive.activeSources.forEach((s) => {
+    try { s.stop(); } catch (_) {}
+  });
+  translateLive.activeSources = [];
+  if (translateLive.playCtx) {
+    translateLive.nextPlayTime = translateLive.playCtx.currentTime;
+  }
+}
+
+function playTranslatePcm24k(arrayBuffer) {
+  if (!translateLive.speakAudio || !translateLive.playCtx) return;
+  const int16 = new Int16Array(arrayBuffer);
+  if (!int16.length) return;
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 32768;
+  }
+  const buf = translateLive.playCtx.createBuffer(1, float32.length, 24000);
+  buf.getChannelData(0).set(float32);
+  const src = translateLive.playCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(translateLive.playCtx.destination);
+  const now = translateLive.playCtx.currentTime;
+  const startAt = Math.max(now + 0.015, translateLive.nextPlayTime);
+  src.start(startAt);
+  translateLive.nextPlayTime = startAt + buf.duration;
+  translateLive.activeSources.push(src);
+  src.onended = () => {
+    const idx = translateLive.activeSources.indexOf(src);
+    if (idx >= 0) translateLive.activeSources.splice(idx, 1);
+  };
+}
+
+function setTranslateStatus(active, text) {
+  const dot = $("trLiveDot");
+  const lbl = $("trStatusText");
+  const btn = $("btnTrToggle");
+  if (dot) dot.classList.toggle("active", Boolean(active));
+  if (lbl) lbl.textContent = text;
+  if (btn) {
+    btn.textContent = active ? "Encerrar tradução" : "Iniciar tradução";
+    btn.classList.toggle("btn-danger-live", Boolean(active));
+    btn.classList.toggle("btn-primary", !active);
+  }
+}
+
+function ensureTranslateEntry() {
+  const feed = $("trSubtitleFeed");
+  if (!feed) return null;
+  const empty = feed.querySelector(".tr-empty");
+  if (empty) empty.remove();
+  if (!translateLive.currentEntryEl) {
+    const item = { orig: "", trans: "" };
+    translateLive.entries.push(item);
+    const el = document.createElement("div");
+    el.className = "tr-entry";
+    el.innerHTML = `<div class="tr-orig"></div><div class="tr-trans"></div>`;
+    el._data = item;
+    feed.appendChild(el);
+    translateLive.currentEntryEl = el;
+  }
+  return translateLive.currentEntryEl;
+}
+
+function appendTranslateSubtitle(kind, deltaText) {
+  if (!deltaText) return;
+  const el = ensureTranslateEntry();
+  if (!el) return;
+  if (kind === "orig") {
+    el._data.orig += deltaText;
+    el.querySelector(".tr-orig").textContent = el._data.orig.trim();
+  } else {
+    el._data.trans += deltaText;
+    el.querySelector(".tr-trans").textContent = el._data.trans.trim();
+  }
+  const feed = $("trSubtitleFeed");
+  if (feed) feed.scrollTop = feed.scrollHeight;
+}
+
+function updateTranslateModeUi() {
+  const isBi = translateLive.mode === "bilateral";
+  document.querySelectorAll("[data-trmode]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.trmode === translateLive.mode);
+  });
+  const lbl = $("trTargetLangLabel");
+  if (lbl) lbl.textContent = isBi ? "Outro idioma (com Português)" : "Traduzir para";
+  const sel = $("trTargetLang");
+  if (sel && isBi && sel.value === "pt") {
+    sel.value = "en";
+  }
+}
+
+async function startTranslateLiveSession() {
+  await stopTranslateLiveSession(false);
+
+  const targetLang = $("trTargetLang")?.value || "pt";
+  const audioSource = $("trAudioSource")?.value || "mic";
+  translateLive.speakAudio = Boolean($("trSpeakAudio")?.checked);
+
+  const AC = window.AudioContext || window.webkitAudioContext;
+  translateLive.playCtx = new AC({ sampleRate: 24000 });
+  translateLive.audioCtx = new AC();
+  await Promise.all([
+    translateLive.playCtx.resume().catch(() => {}),
+    translateLive.audioCtx.resume().catch(() => {}),
+  ]);
+
+  setTranslateStatus(false, audioSource === "system" ? "Selecione a aba/janela e marque Compartilhar áudio…" : "Autorizando microfone…");
+
+  let streams = [];
+  try {
+    const acquired = await acquireAudioStreamsBySource(audioSource);
+    streams = acquired.streams || [];
+    translateLive.streams = streams;
+  } catch (err) {
+    setTranslateStatus(false, "Captura de áudio cancelada ou bloqueada");
+    toast(err.message || "Não foi possível capturar o áudio.", "error");
+    await stopTranslateLiveSession(false);
+    return;
+  }
+
+  setTranslateStatus(false, "Conectando intérprete simultâneo…");
+  acquireScreenWakeLock().catch(() => {});
+
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const params = new URLSearchParams({
+    mode: translateLive.mode,
+    target_lang: targetLang,
+    source_lang: "pt",
+  });
+  const ws = new WebSocket(`${proto}://${location.host}/ws/live-translate?${params.toString()}`);
+  ws.binaryType = "arraybuffer";
+  translateLive.ws = ws;
+
+  ws.onopen = () => {
+    const srcStream = streams[0];
+    const srcNode = translateLive.audioCtx.createMediaStreamSource(srcStream);
+    const proc = translateLive.audioCtx.createScriptProcessor(4096, 1, 1);
+    const nativeRate = translateLive.audioCtx.sampleRate;
+    proc.onaudioprocess = (ev) => {
+      if (!translateLive.ws || translateLive.ws.readyState !== WebSocket.OPEN) return;
+      if (!translateLive.connected) return;
+      const pcmBuf = downsampleTo16kPCM(ev.inputBuffer.getChannelData(0), nativeRate);
+      translateLive.ws.send(pcmBuf);
+    };
+    srcNode.connect(proc);
+    proc.connect(translateLive.audioCtx.destination);
+    translateLive.processor = proc;
+  };
+
+  ws.onmessage = (ev) => {
+    if (ev.data instanceof ArrayBuffer) {
+      playTranslatePcm24k(ev.data);
+      return;
+    }
+    let data = {};
+    try { data = JSON.parse(ev.data); } catch { return; }
+
+    if (data.type === "status") {
+      if (data.status === "connected") {
+        translateLive.connected = true;
+        setTranslateStatus(true, data.message || "Tradução simultânea ativa");
+      } else {
+        setTranslateStatus(false, data.message || "Conectando…");
+      }
+    } else if (data.type === "input_transcript" && data.text) {
+      appendTranslateSubtitle("orig", data.text);
+    } else if (data.type === "output_transcript" && data.text) {
+      appendTranslateSubtitle("trans", data.text);
+    } else if (data.type === "interrupted") {
+      stopTranslateAudioPlayback();
+    } else if (data.type === "turn_complete") {
+      translateLive.currentEntryEl = null;
+    } else if (data.type === "error") {
+      toast(data.message || "Erro na tradução simultânea.", "error");
+      stopTranslateLiveSession(false);
+    }
+  };
+
+  ws.onclose = () => {
+    if (translateLive.connected) {
+      stopTranslateLiveSession(false);
+    }
+  };
+}
+
+async function stopTranslateLiveSession(closeModal = false) {
+  translateLive.connected = false;
+  translateLive.currentEntryEl = null;
+  stopTranslateAudioPlayback();
+
+  if (translateLive.ws) {
+    try {
+      if (translateLive.ws.readyState === WebSocket.OPEN) translateLive.ws.send("STOP");
+      translateLive.ws.close();
+    } catch (_) {}
+    translateLive.ws = null;
+  }
+  if (translateLive.processor) {
+    try { translateLive.processor.disconnect(); } catch (_) {}
+    translateLive.processor = null;
+  }
+  if (translateLive.streams.length) {
+    translateLive.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    translateLive.streams = [];
+  }
+  if (translateLive.audioCtx) {
+    try { await translateLive.audioCtx.close(); } catch (_) {}
+    translateLive.audioCtx = null;
+  }
+  if (translateLive.playCtx) {
+    try { await translateLive.playCtx.close(); } catch (_) {}
+    translateLive.playCtx = null;
+  }
+
+  releaseScreenWakeLock().catch(() => {});
+  setTranslateStatus(false, "Tradução pausada — clique em Iniciar para retomar");
+
+  if (closeModal) {
+    $("translateLiveModal")?.classList.add("hidden");
+    resumeWakeWordIfArmed();
+  }
+}
+
+function openTranslateLiveModal() {
+  pauseWakeWordTemporarily();
+  updateTranslateModeUi();
+  $("translateLiveModal")?.classList.remove("hidden");
+}
+
 // ─── Modo Sentinela "Ei, AURA" (Wake Word local estilo Alexa · custo zero) ───
 
 const wakeWord = {
@@ -6083,6 +6331,63 @@ function bindEvents() {
   });
 
   // PWA Install & Logout
+  $("qaOpenTranslate")?.addEventListener("click", openTranslateLiveModal);
+  $("btnCloseTranslateLive")?.addEventListener("click", () => stopTranslateLiveSession(true));
+  $("translateLiveModal")?.addEventListener("click", (e) => {
+    if (e.target === $("translateLiveModal")) stopTranslateLiveSession(true);
+  });
+  $("btnTrToggle")?.addEventListener("click", () => {
+    if (translateLive.connected) {
+      stopTranslateLiveSession(false);
+    } else {
+      startTranslateLiveSession();
+    }
+  });
+  $("trSpeakAudio")?.addEventListener("change", (e) => {
+    translateLive.speakAudio = Boolean(e.target.checked);
+    if (!translateLive.speakAudio) stopTranslateAudioPlayback();
+  });
+  document.querySelectorAll("[data-trmode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      translateLive.mode = btn.dataset.trmode || "direct";
+      updateTranslateModeUi();
+      if (translateLive.connected) startTranslateLiveSession();
+    });
+  });
+  $("trTargetLang")?.addEventListener("change", () => {
+    if (translateLive.connected) startTranslateLiveSession();
+  });
+  $("trAudioSource")?.addEventListener("change", () => {
+    if (translateLive.connected) startTranslateLiveSession();
+  });
+  $("btnTrClear")?.addEventListener("click", () => {
+    translateLive.entries = [];
+    translateLive.currentEntryEl = null;
+    const feed = $("trSubtitleFeed");
+    if (feed) {
+      feed.innerHTML = `<div class="tr-empty">Legendas limpas. Clique em Iniciar tradução para continuar.</div>`;
+    }
+  });
+  $("btnTrCopy")?.addEventListener("click", async () => {
+    const lines = translateLive.entries
+      .map((x) => {
+        const parts = [];
+        if (x.orig.trim()) parts.push(`Original: ${x.orig.trim()}`);
+        if (x.trans.trim()) parts.push(`Tradução: ${x.trans.trim()}`);
+        return parts.join("\n");
+      })
+      .filter(Boolean);
+    if (!lines.length) {
+      toast("Ainda não há legendas para copiar.", "info");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n\n"));
+      toast("Legendas copiadas para a área de transferência!", "success");
+    } catch (_) {
+      toast("Não foi possível copiar automaticamente.", "error");
+    }
+  });
   $("btnInstallPwa")?.addEventListener("click", async () => {
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
