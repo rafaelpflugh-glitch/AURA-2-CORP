@@ -153,6 +153,9 @@ def list_meetings(vault_id: str | None = None) -> list[dict[str, Any]]:
                     "vault_id": item_vid,
                     "encrypted": bool(raw.get("encrypted")) or is_vault_encrypted(item_vid),
                     "title": data.get("title", path.stem),
+                    "participants": ", ".join(
+                        sorted({data.get("participants") or "", *(s.get("speaker") or "" for s in data.get("transcript", []))} - {""})
+                    ),
                     "mode": data.get("mode", "presencial"),
                     "lens": data.get("lens", "solucoes_digitais"),
                     "local_only": bool(data.get("local_only", False)),

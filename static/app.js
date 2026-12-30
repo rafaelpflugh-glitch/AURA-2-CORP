@@ -4062,6 +4062,7 @@ function populatePreferencesFields(prefs) {
   if ($("prefMinutesDetail")) $("prefMinutesDetail").value = ident.minutes_detail || "padrao";
   prefDraftLenses = (prefs.lenses || []).map((x) => ({ ...x }));
   renderLensesEditor();
+  fillRoutinePrefs(prefs.routine);
 
   // Glossário & Voz
   if ($("prefGlossary")) $("prefGlossary").value = (prefs.glossary || []).join(", ");
@@ -4188,6 +4189,7 @@ function buildPreferencesPayload() {
       tone: $("prefIdentityTone")?.value || "executiva",
       minutes_detail: $("prefMinutesDetail")?.value || "padrao",
     },
+    routine: collectRoutinePrefs(),
     glossary: splitCsv("prefGlossary"),
     extra_confidential_terms: splitCsv("cfgCustomTerms"),
     lenses: collectLensesFromDom(),

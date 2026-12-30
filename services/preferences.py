@@ -62,6 +62,12 @@ class AISlotsPreferences(BaseModel):
     tts_speed: float = Field(default=1.0)
 
 
+class RoutinePreferences(BaseModel):
+    enabled: bool = Field(default=True)
+    morning_time: str = Field(default="08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    evening_time: str = Field(default="17:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
 class ProviderKeysPreferences(BaseModel):
     groq_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
@@ -206,6 +212,7 @@ AI_PRESETS: dict[str, dict[str, Any]] = {
 
 class AuraPreferences(BaseModel):
     identity: IdentityPreferences = Field(default_factory=IdentityPreferences)
+    routine: RoutinePreferences = Field(default_factory=RoutinePreferences)
     glossary: list[str] = Field(
         default_factory=lambda: ["Grupo CPA", "CPA Business", "CPA Office", "MPS", "POP", "LGPD", "RACI"]
     )
@@ -426,6 +433,9 @@ def update_preferences_from_dict(payload: dict[str, Any]) -> AuraPreferences:
 
     if "identity" in payload and isinstance(payload["identity"], dict):
         prefs.identity = IdentityPreferences(**{**prefs.identity.model_dump(), **payload["identity"]})
+
+    if "routine" in payload and isinstance(payload["routine"], dict):
+        prefs.routine = RoutinePreferences(**{**prefs.routine.model_dump(), **payload["routine"]})
 
     if "glossary" in payload and isinstance(payload["glossary"], list):
         prefs.glossary = [str(x).strip() for x in payload["glossary"] if str(x).strip()]

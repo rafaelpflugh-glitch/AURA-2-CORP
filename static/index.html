@@ -919,6 +919,31 @@
           </div>
 
           <div class="cfg-group">
+            <div class="cfg-title">Rotina do dia</div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="prefRoutineEnabled" />
+              <span>Avisar de manhã o que importa no dia e, no fim da tarde, o que ficou aberto</span>
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>Resumo da manhã</span>
+                <input type="time" id="prefRoutineMorning" />
+              </label>
+              <label class="field">
+                <span>Fechamento do dia</span>
+                <input type="time" id="prefRoutineEvening" />
+              </label>
+            </div>
+            <div class="hidden" id="prefThisPc">
+              <label class="checkbox-row">
+                <input type="checkbox" id="prefAutostart" />
+                <span>Abrir a AURA junto com o Windows, em segundo plano (vale na hora, sem precisar salvar)</span>
+              </label>
+              <button type="button" class="btn-link" id="btnQuitAura">Encerrar a AURA neste PC</button>
+            </div>
+          </div>
+
+          <div class="cfg-group">
             <div class="pref-section-head">
               <div class="cfg-title" style="margin:0;">Editor de Lentes de Análise</div>
               <div style="display:flex;gap:8px;">

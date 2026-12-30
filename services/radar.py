@@ -71,6 +71,13 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
     agenda = list_agenda()
     linked = {a["task_ref"]: a for a in agenda if a.get("task_ref")}
     shown_refs: set[str] = set()
+
+    def _from_agenda(key: str) -> tuple[bool, str]:
+        """Se a pendência também está na agenda, vale a conclusão e a data de lá."""
+        shown_refs.add(key)
+        ag_item = linked.get(key)
+        return (bool(ag_item.get("done")), ag_item.get("date") or "") if ag_item else (key in done_map, "")
+
     items: list[dict[str, Any]] = []
 
     # 1. Itens de ação e resoluções pendentes das reuniões do cofre ativo
@@ -96,15 +103,10 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
                 if not task:
                     continue
                 key = f"act::{mid}::{a.get('id') or idx}"
-                # Se a tarefa também está na agenda, vale a data e a conclusão de lá
-                ag_item = linked.get(key)
-                shown_refs.add(key)
-                done = bool(ag_item.get("done")) if ag_item else key in done_map
+                done, moved_to = _from_agenda(key)
                 owner = (a.get("owner") or "A definir").strip() or "A definir"
                 deadline_raw = (a.get("deadline") or "").strip()
-                iso = a.get("deadline_iso") or _parse_deadline_iso(deadline_raw, mdate)
-                if ag_item and ag_item.get("date"):
-                    iso = ag_item["date"]
+                iso = moved_to or a.get("deadline_iso") or _parse_deadline_iso(deadline_raw, mdate)
                 deadline_raw = _deadline_label(deadline_raw, iso)
                 wa_text = _build_whatsapp_followup(owner, task, mtitle, deadline_raw)
                 items.append({
@@ -133,10 +135,10 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
                 if not rtitle:
                     continue
                 key = f"res::{mid}::{r.get('id') or idx}"
-                done = key in done_map
+                done, moved_to = _from_agenda(key)
                 owner = (r.get("owner") or "Diretoria / Equipe").strip()
                 deadline_raw = (r.get("deadline") or "").strip()
-                iso = _parse_deadline_iso(deadline_raw, mdate)
+                iso = moved_to or _parse_deadline_iso(deadline_raw, mdate)
                 deadline_raw = _deadline_label(deadline_raw, iso)
                 wa_text = _build_whatsapp_followup(owner, f"Decisão pendente: {rtitle}", mtitle, deadline_raw)
                 items.append({

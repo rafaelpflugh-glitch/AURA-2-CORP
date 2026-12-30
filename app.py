@@ -65,6 +65,7 @@ from services.auth import (
     server_password_problem,
     verify_password,
 )
+from services import instance
 from services.assistant_api import router as assistant_router
 from services.aura_home import (
     append_home_message,
@@ -104,7 +105,7 @@ from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.live_translate import GeminiLiveTranslator
 from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
-from services.notifier import run_agenda_notifier_loop, send_windows_notification
+from services.notifier import APP_URL, run_agenda_notifier_loop, send_windows_notification
 from services.radar import get_radar_snapshot, toggle_radar_item
 from services.trello_bridge import (
     add_comment as trello_add_comment,
@@ -554,6 +555,7 @@ async def health(request: Request) -> dict[str, Any]:
             "status": "ok",
             "auth_enabled": True,
             "server_mode": _is_server_mode(),
+            "code_stamp": instance.CODE_STAMP,
         }
     cfg = load_config()
     return {
@@ -565,6 +567,7 @@ async def health(request: Request) -> dict[str, Any]:
         "https_active": RUNTIME_NETWORK["https_port"] is not None,
         "auth_enabled": auth_on,
         "server_mode": _is_server_mode(),
+        "code_stamp": instance.CODE_STAMP,
     }
 
 
@@ -682,7 +685,7 @@ async def api_test_notification() -> dict[str, Any]:
     sent = await asyncio.to_thread(
         send_windows_notification,
         "AURA 2 CORP · Notificações ativas",
-        "Seus lembretes da Agenda aparecerão aqui 15 min antes e no horário exato.",
+        "Seus lembretes da Agenda aparecerão aqui antes e no horário exato.",
     )
     return {"windows_sent": sent}
 
@@ -2860,6 +2863,11 @@ async def _serve_all() -> None:
 
     cfg = load_config()
     requested = int(os.getenv("PORT", "8790"))
+    if not server_mode and instance.already_running(requested):
+        print("\nA AURA já está aberta neste PC.\n", flush=True)
+        if os.getenv("NO_BROWSER", "0") != "1":
+            webbrowser.open(f"http://127.0.0.1:{requested}")
+        return
     RUNTIME_NETWORK["lan_ip"] = get_lan_ip()
 
     servers: list[uvicorn.Server] = []
@@ -2907,6 +2915,8 @@ async def _serve_all() -> None:
                 https_url = f"https://{RUNTIME_NETWORK['lan_ip']}:{https_port}"
 
         pc_url = f"http://127.0.0.1:{http_port}"
+        APP_URL["value"] = pc_url
+        instance.register_servers(servers)
         print("\n===================================================")
         print(f"  AURA Corporativo (PC):      {pc_url}")
         if https_url:

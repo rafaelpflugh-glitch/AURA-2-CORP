@@ -390,3 +390,53 @@ async function printPop() {
   window.addEventListener("afterprint", () => { document.body.classList.remove("printing-plus"); root.innerHTML = ""; }, { once: true });
   window.print();
 }
+
+// ─── Rotina do dia e programa neste PC (Minha AURA > Assistente) ─────────────
+
+const LOCAL_ONLY = { "X-Aura-Local": "1", "Content-Type": "application/json" };
+
+async function fillRoutinePrefs(routine) {
+  const r = routine || {};
+  $("prefRoutineEnabled").checked = r.enabled !== false;
+  $("prefRoutineMorning").value = r.morning_time || "08:00";
+  $("prefRoutineEvening").value = r.evening_time || "17:30";
+  try {
+    const auto = await api("/api/app/autostart");
+    const here = ["127.0.0.1", "localhost"].includes(location.hostname);
+    $("prefThisPc").classList.toggle("hidden", !(auto.supported && here));
+    $("prefAutostart").checked = auto.enabled;
+  } catch (_) {
+    $("prefThisPc").classList.add("hidden");
+  }
+}
+
+function collectRoutinePrefs() {
+  return {
+    enabled: $("prefRoutineEnabled").checked,
+    morning_time: $("prefRoutineMorning").value || "08:00",
+    evening_time: $("prefRoutineEvening").value || "17:30",
+  };
+}
+
+$("prefAutostart").addEventListener("change", async (e) => {
+  const box = e.target;
+  box.disabled = true;
+  try {
+    const res = await api("/api/app/autostart", { method: "POST", headers: LOCAL_ONLY, body: JSON.stringify({ enabled: box.checked }) });
+    box.checked = res.enabled;
+    toast(res.enabled ? "A AURA vai abrir junto com o Windows." : "A AURA não abre mais sozinha.", "success");
+  } catch (err) {
+    box.checked = !box.checked;
+    toast(err.message, "error");
+  } finally {
+    box.disabled = false;
+  }
+});
+
+$("btnQuitAura").addEventListener("click", async () => {
+  if (!confirm("Encerrar a AURA? Os avisos param até você abrir de novo.")) return;
+  try {
+    await api("/api/app/quit", { method: "POST", headers: LOCAL_ONLY, body: "{}" });
+    document.body.innerHTML = `<p class="aura-closed">AURA encerrada. Para voltar, abra pelo atalho de sempre.</p>`;
+  } catch (err) { toast(err.message, "error"); }
+});

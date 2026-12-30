@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from config import AppConfig, load_config
-from services import pops
+from services import autostart, instance, pops, routine
 from services.closing import confirm_closing, propose_closing, task_ref
+from services.dates_pt import parse_date_pt
 from services.sharepoint_hub import save_minutes_to_sharepoint
 from services.vaults import DEFAULT_VAULT_ID, get_vault, is_vault_encrypted
 from storage import list_agenda, load_meeting, save_meeting
@@ -154,3 +157,59 @@ async def api_edit_pop(pop_id: str, req: PopEditRequest) -> dict[str, Any]:
         return pops.edit_markdown(pop_id, req.markdown)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ─── Rotina do dia ───────────────────────────────────────────────────────────
+
+class RescheduleRequest(BaseModel):
+    id: str
+    date: str
+
+
+@router.get("/api/today")
+async def api_today(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
+    return routine.get_today(vault_id)
+
+
+@router.post("/api/today/reschedule")
+async def api_reschedule(req: RescheduleRequest) -> dict[str, Any]:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", req.date) or not parse_date_pt(req.date):
+        raise HTTPException(status_code=400, detail="Data inválida.")
+    try:
+        return routine.reschedule(req.id, req.date)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ─── Programa neste PC: iniciar com o Windows e encerrar ─────────────────────
+
+class AutostartRequest(BaseModel):
+    enabled: bool
+
+
+def _only_this_pc(request: Request) -> None:
+    """Só a tela aberta neste PC. O cabeçalho próprio impede que outro site mande o comando pelo navegador."""
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1"} or request.headers.get("x-aura-local") != "1":
+        raise HTTPException(status_code=403, detail="Isso só pode ser feito no PC onde a AURA está instalada.")
+
+
+@router.get("/api/app/autostart")
+async def api_get_autostart() -> dict[str, Any]:
+    return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled()}
+
+
+@router.post("/api/app/autostart", dependencies=[Depends(_only_this_pc)])
+async def api_set_autostart(req: AutostartRequest) -> dict[str, Any]:
+    try:
+        enabled = await asyncio.to_thread(autostart.set_enabled, req.enabled)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"supported": autostart.is_supported(), "enabled": enabled}
+
+
+@router.post("/api/app/quit", dependencies=[Depends(_only_this_pc)])
+async def api_quit() -> dict[str, Any]:
+    if not instance.request_stop():
+        raise HTTPException(status_code=400, detail="Em servidor, quem encerra a AURA é o TI.")
+    return {"stopping": True}

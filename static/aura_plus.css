@@ -74,3 +74,5 @@
   .print-pop-sign { display: flex; gap: 24px; margin-top: 26px; }
   .print-pop-sign span { flex: 1; border-top: 1px solid #111; padding-top: 3px; }
 }
+
+.aura-closed { margin: 40vh auto 0; text-align: center; color: var(--text-2); font-family: var(--font); }
