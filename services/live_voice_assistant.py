@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -12,11 +13,12 @@ from google.genai import types
 
 from config import AppConfig
 from services.knowledge_base import search_knowledge_chunks
+from services.memory import add_fact, list_facts, search_meetings
 from services.radar import get_radar_snapshot
 from services.sharepoint_hub import add_text_clip
 from services.trello_bridge import create_card as trello_create_card, search_cards as trello_search_cards
 from services.usage_tracker import record_audio_usage
-from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_unlocked
+from services.vaults import DEFAULT_VAULT_ID, VaultLockedError, get_vault, is_vault_encrypted, is_vault_unlocked
 from storage import (
     create_agenda_item,
     list_agenda,
@@ -72,6 +74,40 @@ def _build_voice_tools() -> list[types.Tool]:
                             "title_query": types.Schema(type=types.Type.STRING, description="Parte do título do item a concluir"),
                         },
                         required=["title_query"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="update_agenda_item",
+                    description="Remarca um compromisso que já existe na Agenda (nova data e/ou horário). Nunca crie outro para remarcar.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "title_query": types.Schema(type=types.Type.STRING, description="Parte do título do compromisso"),
+                            "date": types.Schema(type=types.Type.STRING, description="Nova data YYYY-MM-DD (vazio mantém)"),
+                            "time": types.Schema(type=types.Type.STRING, description="Novo horário HH:MM (vazio mantém)"),
+                        },
+                        required=["title_query"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="search_meeting_memory",
+                    description="Procura o que foi dito, combinado ou decidido nas reuniões. Use sempre que perguntarem sobre reuniões passadas e diga a reunião e a data.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={"query": types.Schema(type=types.Type.STRING, description="Pessoas e assunto procurados")},
+                        required=["query"],
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="remember_fact",
+                    description="Guarda na memória permanente algo sem data que o usuário pediu para lembrar.",
+                    behavior="NON_BLOCKING",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={"text": types.Schema(type=types.Type.STRING, description="Frase curta e completa")},
+                        required=["text"],
                     ),
                 ),
                 types.FunctionDeclaration(
@@ -171,7 +207,8 @@ def _build_system_instruction(cfg: AppConfig, vault_id: str, meeting_id: str) ->
     if meeting_id and is_vault_unlocked(vault_id):
         try:
             m = load_meeting(meeting_id)
-            if m and (m.get("vault_id") or DEFAULT_VAULT_ID) == vault_id:
+            # Reunião 100% local não vai para a nuvem nem como contexto
+            if m and not m.get("local_only") and (m.get("vault_id") or DEFAULT_VAULT_ID) == vault_id:
                 summary = ((m.get("final_minutes") or {}).get("executive_summary") or (m.get("live_analysis") or {}).get("summary") or "").strip()
                 meeting_ctx = f"\nReunião aberta no momento: \"{m.get('title')}\" (cofre {vault_info['name']})."
                 if summary:
@@ -185,6 +222,10 @@ def _build_system_instruction(cfg: AppConfig, vault_id: str, meeting_id: str) ->
         lines = [f"- {a.get('date') or 'Sem data'} {a.get('time') or ''} | {a.get('title')}".strip() for a in pending_agenda]
         agenda_ctx = "\nAgenda pendente próxima:\n" + "\n".join(lines)
 
+    facts = list_facts()[-30:]
+    if facts:
+        agenda_ctx += "\nO que o usuário pediu para você lembrar:\n" + "\n".join(f"- {f['text']}" for f in facts)
+
     return (
         "Você é a AURA, assistente de voz corporativa inteligente do Grupo CPA.\n"
         f"Data e hora atuais: {today_str}.\n"
@@ -195,6 +236,7 @@ def _build_system_instruction(cfg: AppConfig, vault_id: str, meeting_id: str) ->
         "2. Seja objetiva e clara: respostas de voz ideais têm 1 a 3 frases diretas, sem listar asteriscos, markdown ou código.\n"
         "3. Nunca interrompa o usuário à toa; quando ele pedir para agendar algo, consultar a agenda, anotar uma ideia na reunião ou enviar um recado, execute a ferramenta correspondente e confirme em seguida por voz.\n"
         "4. Se o usuário falar 'amanhã', 'terça', 'essa semana', converta corretamente usando a data de hoje acima.\n"
+        "5. Sobre reuniões passadas, consulte search_meeting_memory e diga de qual reunião e data veio. Se não encontrar, diga isso; nunca invente.\n"
     )
 
 
@@ -323,11 +365,42 @@ class GeminiLiveVoiceAssistant:
                     }
             return {"ok": False, "error": "Nenhum item pendente encontrado com esse nome."}, None
 
+        if name == "update_agenda_item":
+            q = str(args.get("title_query") or "").strip().lower()
+            hits = [a for a in list_agenda() if not a.get("done") and q and q in (a.get("title") or "").lower()]
+            if len(hits) != 1:
+                options = [f"{a.get('title')} em {a.get('date')} {a.get('time') or ''}".strip() for a in hits[:4]]
+                return {"ok": False, "error": "Pergunte qual destes." if hits else "Compromisso não encontrado.", "options": options}, None
+            changes = {k: str(args.get(k) or "").strip() for k in ("date", "time")}
+            changes = {k: v for k, v in changes.items() if v}
+            valid = {"date": r"\d{4}-\d{2}-\d{2}", "time": r"([01]\d|2[0-3]):[0-5]\d"}
+            if not changes or any(not re.fullmatch(valid[k], v) for k, v in changes.items()):
+                return {"ok": False, "error": "Pergunte a nova data ou horário."}, None
+            item = update_agenda_item(hits[0]["id"], changes) or hits[0]
+            return {"ok": True, "item": item}, {
+                "type": "action", "area": "agenda", "label": f"Remarcado: {item['title']} ({item['date']} {item.get('time') or ''})".replace(" )", ")"),
+            }
+
+        if name == "search_meeting_memory":
+            if not is_vault_unlocked(self.vault_id):
+                return {"ok": False, "error": "Cofre atual está trancado."}, None
+            hits = search_meetings(str(args.get("query") or ""), self.vault_id, limit=5)
+            return {"ok": True, "found": bool(hits), "results": [{k: h[k] for k in ("title", "date", "text")} for h in hits]}, None
+
+        if name == "remember_fact":
+            if is_vault_encrypted(self.vault_id):
+                return {"ok": False, "error": "Em cofre criptografado eu não guardo na memória, porque ela não é criptografada."}, None
+            try:
+                fact = add_fact(str(args.get("text") or ""), "voz")
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}, None
+            return {"ok": True}, {"type": "action", "area": "memory", "label": f"Guardado: {fact['text'][:80]}"}
+
         if name == "get_recent_meetings":
             if not is_vault_unlocked(self.vault_id):
                 return {"ok": False, "error": "Cofre atual está trancado."}, None
             limit = int(args.get("limit") or 5)
-            meetings = list_meetings(vault_id=self.vault_id)[:limit]
+            meetings = [m for m in list_meetings(vault_id=self.vault_id) if not m.get("local_only")][:limit]
             out = [
                 {
                     "title": m.get("title"),
@@ -396,6 +469,7 @@ class GeminiLiveVoiceAssistant:
 
         if name == "get_radar_pending":
             snap = get_radar_snapshot(self.vault_id)
+            local_ids = {m["id"] for m in list_meetings(vault_id=self.vault_id) if m.get("local_only")} if is_vault_unlocked(self.vault_id) else set()
             open_items = [
                 {
                     "title": x["title"],
@@ -405,7 +479,7 @@ class GeminiLiveVoiceAssistant:
                     "meeting": x["meeting_title"],
                 }
                 for x in snap["items"]
-                if not x["done"]
+                if not x["done"] and x["meeting_id"] not in local_ids
             ][:8]
             return {"ok": True, "counts": snap["counts"], "pending": open_items}, None
 

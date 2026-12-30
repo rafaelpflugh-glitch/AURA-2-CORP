@@ -440,3 +440,36 @@ $("btnQuitAura").addEventListener("click", async () => {
     document.body.innerHTML = `<p class="aura-closed">AURA encerrada. Para voltar, abra pelo atalho de sempre.</p>`;
   } catch (err) { toast(err.message, "error"); }
 });
+
+// ─── Memória ─────────────────────────────────────────────────────────────────
+
+async function openMemory() {
+  openModal("memoryModal");
+  let facts = [];
+  try { facts = (await api("/api/memory")).facts; } catch (err) { toast(err.message, "error"); }
+  $("memoryBody").innerHTML = `
+    <form class="pop-new" id="memoryForm">
+      <input type="text" class="plus-input memory-new" id="memoryNew" maxlength="400" placeholder="Ex.: o Alex prefere receber mensagem de manhã" autocomplete="off" />
+      <button type="submit" class="btn btn-primary">Guardar</button>
+    </form>
+    ${facts.length ? `<div class="pop-list">${facts.map((f) => `
+      <div class="pop-item memory-item">
+        <span>${escapeHtml(f.text)}<small>${escapeHtml((f.created_at || "").slice(0, 10).split("-").reverse().join("/"))}</small></span>
+        <button type="button" class="btn-link" data-mem-del="${escapeHtml(f.id)}">Apagar</button>
+      </div>`).join("")}</div>` : `<p class="closing-empty">Nada guardado ainda. Na conversa, diga “lembra que…” e aparece aqui. O que foi dito nas reuniões ela já encontra sozinha.</p>`}`;
+  $("memoryForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await postJson("/api/memory", { text: $("memoryNew").value }); await openMemory(); } catch (err) { toast(err.message, "error"); }
+  });
+  $("memoryBody").querySelectorAll("[data-mem-del]").forEach((b) => b.addEventListener("click", async () => {
+    try { await api(`/api/memory/${b.dataset.memDel}`, { method: "DELETE" }); await openMemory(); } catch (err) { toast(err.message, "error"); }
+  }));
+}
+
+async function restoreAgendaItem(item) {
+  try {
+    await postJson("/api/agenda", item);
+    await Promise.all([refreshAgenda(), refreshAuraHome()]);
+    toast(`"${item.title}" voltou para a agenda.`, "success");
+  } catch (err) { toast(err.message, "error"); }
+}

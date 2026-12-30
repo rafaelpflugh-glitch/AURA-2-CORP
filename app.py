@@ -1856,8 +1856,8 @@ async def api_aura_interact(req: AuraInteractRequest) -> dict[str, Any]:
 
 
 @app.post("/api/aura/clear")
-async def api_aura_clear() -> dict[str, Any]:
-    clear_home_chat()
+async def api_aura_clear(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
+    clear_home_chat(vault_id)
     return {"cleared": True}
 
 
@@ -1946,8 +1946,8 @@ async def api_aura_upload(
             reply_txt = f"Recebi a imagem **{filename}**! {clip_note}"
 
         user_msg = f"Foto enviada: {filename}" + (f" ({instruction.strip()})" if instruction.strip() else "")
-        append_home_message("user", user_msg)
-        append_home_message("aura", reply_txt, cards=cards)
+        append_home_message("user", user_msg, vault_id=vault_id)
+        append_home_message("aura", reply_txt, cards=cards, vault_id=vault_id)
         return {
             "kind": "image",
             "vision": vision,
@@ -1985,8 +1985,8 @@ async def api_aura_upload(
             "cta_action": "open_meeting",
             "cta_target": meeting["id"],
         }
-        append_home_message("user", f"Enviei o áudio: {filename}")
-        append_home_message("aura", f"Transcrevi o áudio **{filename}** ({len(added)} trechos)! Quer que eu já gere a Ata ou um Fluxograma?", cards=[card])
+        append_home_message("user", f"Enviei o áudio: {filename}", vault_id=vault_id)
+        append_home_message("aura", f"Transcrevi o áudio **{filename}** ({len(added)} trechos)! Quer que eu já gere a Ata ou um Fluxograma?", cards=[card], vault_id=vault_id)
         return {"kind": "audio", "card": card, "refresh_areas": ["meetings"], "snapshot": get_home_snapshot(vault_id, cfg)}
 
     # 3. Documento (PDF, XLSX, MD, TXT) -> anexa na reunião ativa ou cria uma
@@ -2004,8 +2004,8 @@ async def api_aura_upload(
             "cta_action": "open_meeting",
             "cta_target": meeting["id"],
         }
-        append_home_message("user", f"Enviei o documento: {filename}")
-        append_home_message("aura", f"Li o documento **{filename}** e deixei anexado em \"{meeting['title']}\". Pode me perguntar qualquer coisa sobre ele!", cards=[card])
+        append_home_message("user", f"Enviei o documento: {filename}", vault_id=vault_id)
+        append_home_message("aura", f"Li o documento **{filename}** e deixei anexado em \"{meeting['title']}\". Pode me perguntar qualquer coisa sobre ele!", cards=[card], vault_id=vault_id)
         return {"kind": "document", "card": card, "refresh_areas": ["meetings"], "snapshot": get_home_snapshot(vault_id, cfg)}
 
     raise HTTPException(status_code=400, detail=f"Formato {ext or 'desconhecido'} ainda não suportado.")

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from config import AppConfig, load_config
-from services import autostart, instance, pops, routine
+from services import autostart, instance, memory, pops, routine
 from services.closing import confirm_closing, propose_closing, task_ref
 from services.dates_pt import parse_date_pt
 from services.sharepoint_hub import save_minutes_to_sharepoint
@@ -213,3 +213,29 @@ async def api_quit() -> dict[str, Any]:
     if not instance.request_stop():
         raise HTTPException(status_code=400, detail="Em servidor, quem encerra a AURA é o TI.")
     return {"stopping": True}
+
+
+# ─── Memória ─────────────────────────────────────────────────────────────────
+
+class MemoryRequest(BaseModel):
+    text: str
+
+
+@router.get("/api/memory")
+async def api_list_memory() -> dict[str, Any]:
+    return {"facts": memory.list_facts()[::-1]}
+
+
+@router.post("/api/memory")
+async def api_add_memory(req: MemoryRequest) -> dict[str, Any]:
+    try:
+        return memory.add_fact(req.text, "você escreveu")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/api/memory/{fact_id}")
+async def api_delete_memory(fact_id: str) -> dict[str, Any]:
+    if not memory.delete_fact(fact_id):
+        raise HTTPException(status_code=404, detail="Isso já não está na memória.")
+    return {"deleted": True}

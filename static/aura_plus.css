@@ -76,3 +76,9 @@
 }
 
 .aura-closed { margin: 40vh auto 0; text-align: center; color: var(--text-2); font-family: var(--font); }
+
+/* Memória */
+.memory-new { flex: 1; }
+.memory-item { padding: 10px 8px 10px 14px; font-size: 14px; }
+.memory-item span { flex: 1; min-width: 0; line-height: 1.45; }
+.memory-item small { display: block; color: var(--text-3); font-size: 12px; }

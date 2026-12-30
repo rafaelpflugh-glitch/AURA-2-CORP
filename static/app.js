@@ -4654,7 +4654,10 @@ async function handleAuraCardAction(action, target, cardObj = null) {
     if (target === "voice") openVoiceLiveModal();
     else if (target === "radar") openRadarModal();
     else if (target === "knowledge") openKnowledgeModal();
+    else if (target === "memory") openMemory();
     else switchMainView(target);
+  } else if (action === "restore_agenda" && target) {
+    await restoreAgendaItem(target);
   } else if (action === "open_meeting" && target) {
     await selectMeeting(target);
   } else if (action === "open_meeting_minutes" && target) {
@@ -6081,7 +6084,7 @@ function bindEvents() {
     sendAuraHomeMessage("Organiza o meu dia de forma visual e direta com base na minha agenda e reuniões pendentes.")
   );
   $("btnAuraClearChat")?.addEventListener("click", async () => {
-    await api("/api/aura/clear", { method: "POST" });
+    await api(`/api/aura/clear?vault_id=${encodeURIComponent(state.activeVaultId || "geral")}`, { method: "POST" });
     await refreshAuraHome();
     toast("Conversa da AURA limpa.", "info");
   });
