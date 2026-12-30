@@ -10,6 +10,7 @@ from typing import Any
 
 from config import AUDIO_DIR, DATA_DIR, MEETINGS_DIR, ensure_dirs
 from services.knowledge_base import KNOWLEDGE_DIR
+from services.pops import POPS_DIR
 from services.vaults import lock_all_vaults
 
 # Arquivos seguros para backup (NUNCA inclui config.json, .session_secret ou certs/)
@@ -18,12 +19,14 @@ _SINGLE_FILES = [
     "agenda.json",
     "radar_done.json",
     "aura_home_chat.json",
+    "memory.json",
 ]
 
 _DIR_PREFIXES = [
     ("meetings", MEETINGS_DIR),
     ("audio", AUDIO_DIR),
     ("knowledge", KNOWLEDGE_DIR),
+    ("pops", POPS_DIR),
 ]
 
 
@@ -53,7 +56,7 @@ def import_safe_backup_zip(raw_zip: bytes) -> dict[str, Any]:
     """Restaura um backup .zip validando todos os caminhos contra path traversal e ignorando arquivos sensíveis."""
     ensure_dirs()
     KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
-    allowed_roots = {"meetings", "audio", "knowledge"}
+    allowed_roots = {"meetings", "audio", "knowledge", "pops"}
     restored = 0
 
     with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:

@@ -33,3 +33,44 @@
   .closing-inline { flex-direction: column; }
   .closing-meta input[type="date"], .closing-meta input[type="time"] { flex: 1 1 110px; }
 }
+
+/* POP por entrevista */
+.plus-input { background: var(--surface-recess); border-color: var(--border); font-size: 14px; padding: 9px 12px; }
+.pop-new { display: flex; gap: 8px; }
+.pop-new #popNewTitle { flex: 2; }
+.pop-new #popNewPerson { flex: 1; }
+.pop-list { display: flex; flex-direction: column; gap: 6px; }
+.pop-item { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding-right: 8px; }
+.pop-item:hover { border-color: var(--border-strong); }
+.pop-open { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; background: none; border: none; color: var(--text); font-family: var(--font); font-size: 14px; cursor: pointer; }
+.pop-open small { color: var(--text-3); font-size: 12.5px; }
+.pop-question { font-size: 18px; line-height: 1.45; font-weight: 500; }
+.pop-answer { width: 100%; resize: vertical; line-height: 1.55; }
+.pop-editor { width: 100%; min-height: 52vh; resize: vertical; line-height: 1.55; font-size: 13.5px; }
+.pop-history { font-size: 13px; color: var(--text-2); }
+.pop-history summary { cursor: pointer; color: var(--text-3); }
+.pop-flow { text-align: center; }
+.pop-flow svg { max-width: 100%; height: auto; }
+.dictate-btn.listening { border-color: var(--rec); color: var(--rec); }
+
+@media (max-width: 640px) {
+  .pop-new { flex-direction: column; }
+  #popFoot { flex-wrap: wrap; }
+}
+
+#printRoot { display: none; }
+@media print {
+  body.printing-plus > *:not(#printRoot) { display: none !important; }
+  body.printing-plus #printRoot { display: block; font-size: 11px; line-height: 1.4; color: #111; }
+  .print-pop { display: flex; gap: 14px; align-items: flex-start; }
+  .print-pop-text { flex: 1.7; min-width: 0; }
+  .print-pop-flow { flex: 1; min-width: 0; }
+  .print-pop-flow svg { width: 100%; max-height: 225mm; height: auto; }
+  #printRoot h1 { font-size: 17px; margin: 0 0 4px; }
+  #printRoot h2 { font-size: 12.5px; margin: 10px 0 3px; }
+  #printRoot p, #printRoot ul { margin: 2px 0; }
+  #printRoot table { width: 100%; border-collapse: collapse; }
+  #printRoot th, #printRoot td { border: 1px solid #bbb; padding: 3px 5px; text-align: left; vertical-align: top; }
+  .print-pop-sign { display: flex; gap: 24px; margin-top: 26px; }
+  .print-pop-sign span { flex: 1; border-top: 1px solid #111; padding-top: 3px; }
+}

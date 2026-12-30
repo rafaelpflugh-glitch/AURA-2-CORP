@@ -173,3 +173,220 @@ $("btnOpenClosing").addEventListener("click", () => openClosing());
 $("btnClosingRedo").addEventListener("click", () => openClosing(true));
 $("btnClosingConfirm").addEventListener("click", confirmClosing);
 $("closingBody").addEventListener("input", onClosingChange);
+
+// ─── Ditado em um campo de texto (o texto fica no campo; a pessoa decide quando enviar) ──
+
+const dictation = { rec: null, btn: null };
+
+function stopDictation() {
+  const rec = dictation.rec;
+  dictation.rec = null;
+  dictation.btn?.classList.remove("listening");
+  if (dictation.btn) dictation.btn.querySelector("span").textContent = "Falar";
+  dictation.btn = null;
+  try { rec?.stop(); } catch (_) {}
+  if (rec) resumeWakeWordIfArmed();
+}
+
+function toggleDictation(field, btn) {
+  if (dictation.rec) return stopDictation();
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) return toast("Este navegador não tem ditado. Use o Chrome ou o Edge, ou escreva.", "error");
+  pauseWakeWordTemporarily();
+  dictation.btn = btn;
+  btn.classList.add("listening");
+  btn.querySelector("span").textContent = "Parar";
+
+  const listen = () => {
+    const base = field.value.trim();
+    const rec = new Rec();
+    rec.lang = "pt-BR";
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (ev) => {
+      const said = Array.from(ev.results).map((r) => r[0].transcript.trim()).join(" ");
+      field.value = `${base} ${said}`.trim();
+      field.scrollTop = field.scrollHeight;
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === "no-speech" || ev.error === "aborted") return;
+      toast(ev.error === "not-allowed" ? "Permita o microfone no navegador." : "O ditado parou. O que você já falou está no campo.", "error");
+      stopDictation();
+    };
+    // O navegador encerra sozinho em pausas longas: continua até a pessoa tocar em Parar
+    rec.onend = () => { if (dictation.rec === rec) setTimeout(() => dictation.rec === rec && listen(), 150); };
+    dictation.rec = rec;
+    try { rec.start(); } catch (_) { stopDictation(); }
+  };
+  listen();
+}
+
+const MIC_BTN = `<button type="button" class="btn btn-subtle dictate-btn" data-dictate>
+  <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg><span>Falar</span></button>`;
+
+// ─── Entrevista que vira POP ─────────────────────────────────────────────────
+
+const popUi = { pop: null };
+
+function setPopFrame(title, sub, foot = "") {
+  stopDictation();
+  $("popModalTitle").textContent = title;
+  $("popModalSub").textContent = sub;
+  $("popFoot").innerHTML = foot;
+  $("popFoot").classList.toggle("hidden", !foot);
+}
+
+async function openPops() {
+  openModal("popModal");
+  await showPopList();
+}
+
+async function showPopList() {
+  popUi.pop = null;
+  setPopFrame("POP por entrevista", "A pessoa conta como faz. A AURA pergunta o que faltou e monta o POP com fluxograma.");
+  let list = [];
+  try { list = (await api("/api/pops")).pops; } catch (err) { toast(err.message, "error"); }
+  $("popBody").innerHTML = `
+    <form class="pop-new" id="popNewForm">
+      <input type="text" class="plus-input" id="popNewTitle" placeholder="Qual trabalho vamos registrar? Ex.: troca de fusor na bancada" autocomplete="off" />
+      <input type="text" class="plus-input" id="popNewPerson" placeholder="Quem vai contar" autocomplete="off" />
+      <button type="submit" class="btn btn-primary">Começar</button>
+    </form>
+    ${list.length ? `<div class="pop-list">${list.map((p) => `
+      <div class="pop-item">
+        <button type="button" class="pop-open" data-pop="${p.id}"><strong>${escapeHtml(p.title)}</strong><small>${p.status === "ready" ? "POP pronto para revisar" : "Entrevista em andamento"}${p.person ? ` · ${escapeHtml(p.person)}` : ""}</small></button>
+        <button type="button" class="btn-link" data-pop-del="${p.id}">Excluir</button>
+      </div>`).join("")}</div>` : `<p class="closing-empty">Nenhum POP ainda. Escolha um trabalho que só uma pessoa sabe fazer bem: é o melhor para começar.</p>`}`;
+  $("popNewForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      popUi.pop = await postJson("/api/pops", { title: $("popNewTitle").value, person: $("popNewPerson").value });
+      renderPopInterview();
+    } catch (err) { toast(err.message, "error"); }
+  });
+  $("popBody").querySelectorAll("[data-pop]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      popUi.pop = await api(`/api/pops/${b.dataset.pop}`);
+      popUi.pop.status === "ready" ? renderPopDocument() : renderPopInterview();
+    } catch (err) { toast(err.message, "error"); }
+  }));
+  $("popBody").querySelectorAll("[data-pop-del]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Excluir este POP e a entrevista? Não dá para desfazer.")) return;
+    try { await api(`/api/pops/${b.dataset.popDel}`, { method: "DELETE" }); await showPopList(); } catch (err) { toast(err.message, "error"); }
+  }));
+  $("popNewTitle").focus();
+}
+
+function renderPopInterview(draft = "") {
+  const p = popUi.pop;
+  const last = p.turns[p.turns.length - 1];
+  const answered = p.turns.filter((t) => t.answer);
+  const waiting = !last.answer;
+  setPopFrame(p.title, p.person ? `Conversando com ${p.person}` : "Entrevista", `
+    <button type="button" class="btn-link foot-left" id="popBack">Todos os POPs</button>
+    <button type="button" class="btn ${p.enough ? "btn-primary" : "btn-subtle"}" id="popGenerate" ${answered.length ? "" : "disabled"}>Montar o POP</button>`);
+  $("popBody").innerHTML = `
+    ${answered.length ? `<details class="pop-history"><summary>${answered.length} ${answered.length === 1 ? "resposta" : "respostas"} até aqui</summary>
+      ${answered.map((t) => `<p><strong>${escapeHtml(t.question)}</strong><br>${escapeHtml(t.answer)}</p>`).join("")}</details>` : ""}
+    <div class="pop-question">${escapeHtml(waiting ? last.question : "Já dá para montar o POP. Quer acrescentar alguma coisa?")}</div>
+    ${p.enough && waiting ? `<p class="closing-empty">Já dá para montar o POP. Responder deixa mais completo.</p>` : ""}
+    <textarea class="plus-input pop-answer" id="popAnswer" rows="6" placeholder="Fale ou escreva do seu jeito">${escapeHtml(draft)}</textarea>
+    <div class="closing-msg-actions">${MIC_BTN}<button type="button" class="btn btn-subtle" id="popSend">Responder</button></div>`;
+  const field = $("popAnswer");
+  $("popBody").querySelector("[data-dictate]").addEventListener("click", (e) => toggleDictation(field, e.currentTarget));
+  $("popBack").addEventListener("click", showPopList);
+  $("popSend").addEventListener("click", sendPopAnswer);
+  $("popGenerate").addEventListener("click", generatePop);
+  field.focus();
+}
+
+function popBusy(btn, label) {
+  stopDictation();
+  $("popFoot").querySelectorAll("button").forEach((b) => { b.disabled = true; });
+  btn.disabled = true;
+  btn.textContent = label;
+}
+
+async function sendPopAnswer() {
+  const text = $("popAnswer").value.trim();
+  if (!text) return toast("Conte um pouco antes de continuar.", "error");
+  popBusy($("popSend"), "Pensando na próxima…");
+  try {
+    popUi.pop = await postJson(`/api/pops/${popUi.pop.id}/answer`, { answer: text });
+    renderPopInterview();
+  } catch (err) {
+    toast(err.message, "error");
+    // A resposta já foi guardada no servidor: recarrega para não enviar em dobro
+    popUi.pop = await api(`/api/pops/${popUi.pop.id}`).catch(() => popUi.pop);
+    const saved = popUi.pop.turns.some((t) => t.answer.includes(text));
+    renderPopInterview(saved ? "" : text);
+  }
+}
+
+async function generatePop() {
+  if (popUi.pop.edited && !confirm("Montar de novo substitui as correções que você fez no texto. Continuar?")) return;
+  const pending = $("popAnswer")?.value.trim();
+  popBusy($("popGenerate"), "Montando o POP…");
+  try {
+    if (pending) popUi.pop = await postJson(`/api/pops/${popUi.pop.id}/answer`, { answer: pending });
+    popUi.pop = await postJson(`/api/pops/${popUi.pop.id}/generate`);
+    renderPopDocument();
+  } catch (err) {
+    toast(err.message, "error");
+    popUi.pop = await api(`/api/pops/${popUi.pop.id}`).catch(() => popUi.pop);
+    renderPopInterview();
+  }
+}
+
+async function drawMermaid(target, code, theme) {
+  if (!window.mermaid) { target.innerHTML = `<p class="closing-empty">O fluxograma precisa de internet para ser desenhado.</p>`; return; }
+  try {
+    window.mermaid.initialize({ startOnLoad: false, theme });
+    const { svg } = await window.mermaid.render(`plus_${Date.now()}`, code);
+    target.innerHTML = svg;
+  } catch (_) {
+    target.innerHTML = `<p class="closing-empty">Não consegui desenhar o fluxograma. O passo a passo acima está completo.</p>`;
+  }
+}
+
+function renderPopDocument() {
+  const p = popUi.pop;
+  setPopFrame(p.document?.title || p.title, "Rascunho. Revise com quem faz o trabalho antes de aprovar.", `
+    <button type="button" class="btn-link foot-left" id="popBack">Todos os POPs</button>
+    <button type="button" class="btn-link" id="popMore">Completar entrevista</button>
+    <button type="button" class="btn-link" id="popEdit">Editar</button>
+    <button type="button" class="btn-link" id="popCopy">Copiar</button>
+    <button type="button" class="btn btn-primary" id="popPrint">Imprimir ou PDF</button>`);
+  $("popBody").innerHTML = `<div class="minutes-doc">${renderMarkdown(p.markdown)}</div><div class="pop-flow" id="popFlow"></div>`;
+  drawMermaid($("popFlow"), p.mermaid, "dark");
+  $("popBack").addEventListener("click", showPopList);
+  $("popMore").addEventListener("click", () => renderPopInterview());
+  $("popCopy").addEventListener("click", () => copyText(p.markdown, "POP copiado."));
+  $("popPrint").addEventListener("click", printPop);
+  $("popEdit").addEventListener("click", editPop);
+}
+
+function editPop() {
+  const p = popUi.pop;
+  setPopFrame(p.document?.title || p.title, "Editando o texto. O fluxograma não muda aqui.", `
+    <button type="button" class="btn btn-subtle" id="popCancel">Cancelar</button>
+    <button type="button" class="btn btn-primary" id="popSave">Salvar</button>`);
+  $("popBody").innerHTML = `<textarea class="plus-input pop-editor" id="popEditor">${escapeHtml(p.markdown)}</textarea>`;
+  $("popCancel").addEventListener("click", renderPopDocument);
+  $("popSave").addEventListener("click", async () => {
+    try {
+      popUi.pop = await postJson(`/api/pops/${p.id}`, { markdown: $("popEditor").value }, "PATCH");
+      renderPopDocument();
+    } catch (err) { toast(err.message, "error"); }
+  });
+}
+
+async function printPop() {
+  const root = $("printRoot");
+  root.innerHTML = `<div class="print-pop"><div class="print-pop-text">${renderMarkdown(popUi.pop.markdown)}</div><div class="print-pop-flow"></div></div>
+    <div class="print-pop-sign"><span>Revisado por</span><span>Aprovado por</span><span>Data</span></div>`;
+  await drawMermaid(root.querySelector(".print-pop-flow"), popUi.pop.mermaid, "neutral");
+  document.body.classList.add("printing-plus");
+  window.addEventListener("afterprint", () => { document.body.classList.remove("printing-plus"); root.innerHTML = ""; }, { once: true });
+  window.print();
+}

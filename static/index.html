@@ -1662,6 +1662,22 @@
     </div>
   </div>
 
+  <!-- Modal POPs por Entrevista -->
+  <div class="modal-backdrop hidden" id="popModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="popModalTitle">POP por entrevista</h3>
+          <span class="meta-subtle" id="popModalSub"></span>
+        </div>
+        <button class="icon-btn" data-close-modal="popModal" title="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
+      </div>
+      <div class="modal-body" id="popBody"></div>
+      <div class="modal-foot hidden" id="popFoot"></div>
+    </div>
+  </div>
+
+  <div id="printRoot"></div>
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
   <script src="/static/app.js?v=32"></script>

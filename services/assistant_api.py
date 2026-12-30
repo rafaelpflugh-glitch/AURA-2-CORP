@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from config import AppConfig, load_config
+from services import pops
 from services.closing import confirm_closing, propose_closing, task_ref
 from services.sharepoint_hub import save_minutes_to_sharepoint
 from services.vaults import DEFAULT_VAULT_ID, get_vault, is_vault_encrypted
@@ -79,3 +80,77 @@ async def api_confirm_closing(meeting_id: str, req: ClosingConfirmRequest) -> di
     save_meeting(meeting)
     _resave_minutes(meeting, cfg)
     return result
+
+
+# ─── Entrevista que vira POP ─────────────────────────────────────────────────
+
+class PopCreateRequest(BaseModel):
+    title: str
+    person: str = ""
+
+
+class PopAnswerRequest(BaseModel):
+    answer: str = ""
+
+
+class PopEditRequest(BaseModel):
+    markdown: str
+
+
+def _get_pop(pop_id: str) -> dict[str, Any]:
+    try:
+        return pops.load_pop(pop_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/api/pops")
+async def api_list_pops() -> dict[str, Any]:
+    return {"pops": pops.list_pops()}
+
+
+@router.post("/api/pops")
+async def api_create_pop(req: PopCreateRequest) -> dict[str, Any]:
+    try:
+        return pops.create_pop(req.title, req.person)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/pops/{pop_id}")
+async def api_get_pop(pop_id: str) -> dict[str, Any]:
+    return _get_pop(pop_id)
+
+
+@router.delete("/api/pops/{pop_id}")
+async def api_delete_pop(pop_id: str) -> dict[str, Any]:
+    _get_pop(pop_id)
+    pops.delete_pop(pop_id)
+    return {"deleted": True}
+
+
+@router.post("/api/pops/{pop_id}/answer")
+async def api_answer_pop(pop_id: str, req: PopAnswerRequest) -> dict[str, Any]:
+    _get_pop(pop_id)
+    try:
+        return await pops.answer_question(pop_id, req.answer, load_config())
+    except Exception as exc:
+        raise _ai_error("Sua resposta está salva, mas a próxima pergunta falhou", exc) from exc
+
+
+@router.post("/api/pops/{pop_id}/generate")
+async def api_generate_pop(pop_id: str) -> dict[str, Any]:
+    _get_pop(pop_id)
+    try:
+        return await pops.generate_pop(pop_id, load_config())
+    except Exception as exc:
+        raise _ai_error("A entrevista está salva, mas não consegui montar o POP", exc) from exc
+
+
+@router.patch("/api/pops/{pop_id}")
+async def api_edit_pop(pop_id: str, req: PopEditRequest) -> dict[str, Any]:
+    _get_pop(pop_id)
+    try:
+        return pops.edit_markdown(pop_id, req.markdown)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
