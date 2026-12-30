@@ -19,9 +19,9 @@ DOC = {
     "title": "Troca de fusor", "objective": "Evitar retrabalho", "scope": "Bancada", "trigger": "Erro de fusor",
     "materials": ["Chave"], "cautions": ["Está quente"], "done_when": "Teste limpo", "open_points": ["Quem autoriza?"],
     "steps": [
-        {"text": 'Tem "fusor" [novo]?', "owner": "Técnico", "detail": "", "is_decision": True, "yes_goto": 2, "no_goto": 3},
-        {"text": "Trocar", "owner": "Técnico", "detail": "", "ends": True},
-        {"text": "Pedir ao estoque", "owner": "Estoque", "detail": "", "next": 1},
+        {"id": "tem", "text": 'Tem "fusor" [novo]?', "owner": "Técnico", "detail": "", "is_decision": True, "yes_goto": "trocar", "no_goto": "Pedir"},
+        {"id": "trocar", "text": "Trocar", "owner": "Técnico", "detail": "", "ends": True},
+        {"id": "pedir", "text": "Pedir ao estoque", "owner": "Estoque", "detail": "", "next": "tem"},
     ],
 }
 
@@ -64,6 +64,15 @@ class TestPops(IsolatedDataTest):
         self.assertEqual(len(p["turns"]), pops.MAX_QUESTIONS)
         self.assertTrue(p["enough"])
 
+    def test_wrong_arrows_are_retried_then_flagged(self) -> None:
+        broken = {**DOC, "steps": [*DOC["steps"][:2], {"id": "solto", "text": "Solto", "owner": "", "detail": ""}]}
+        for replies, warned in (([broken, DOC], False), ([broken, broken], True)):
+            ai = self.use_ai("services.pops", FakeAI(json_replies=[{"next_question": "", "covered": [], "enough": True}, *replies]))
+            self.client.post(f"{self.url}/answer", json={"answer": "Relato"})
+            p = self.client.post(f"{self.url}/generate").json()
+            self.assertIn("não existe", ai.prompts[-1])
+            self.assertEqual("Conferir a ordem dos passos" in p["markdown"], warned)
+
     def test_edit_delete_and_bad_ids(self) -> None:
         self.assertEqual(self.client.post(f"{self.url}/generate").status_code, 400)
         self.assertTrue(self.client.patch(self.url, json={"markdown": "# Meu"}).json()["edited"])
@@ -75,18 +84,23 @@ class TestPops(IsolatedDataTest):
 
 class TestFlowchart(unittest.TestCase):
     def test_paths_and_safe_labels(self) -> None:
-        code = build_mermaid(_clean_steps(DOC["steps"]))
+        code = build_mermaid(_clean_steps(DOC["steps"])[0])
         self.assertIn('S1{"1. Tem fusor novo ?"}', code)
         for arrow in ("S1 -->|Sim| S2", "S1 -->|Não| S3", "S2 --> F", "S3 --> S1"):
             self.assertIn(arrow, code)
 
-    def test_broken_targets_become_plain_sequence(self) -> None:
-        steps = _clean_steps([
-            {"text": "A?", "is_decision": True, "yes_goto": 9, "no_goto": 2},
-            {"text": "B", "next": 77},
-            {"text": "C"},
+    def test_broken_paths_are_found(self) -> None:
+        steps, problems = _clean_steps([
+            {"id": "a", "text": "A?", "is_decision": True, "yes_goto": "nada", "no_goto": "b"},
+            {"id": "b", "text": "B", "next": "d"},
+            {"id": "c", "text": "C"},
+            {"id": "d", "text": "D"},
         ])
-        self.assertEqual([(s["is_decision"], s["next"]) for s in steps], [(False, 2), (False, 3), (False, None)])
+        self.assertEqual([(s["is_decision"], s["next"]) for s in steps], [(False, 2), (False, 4), (False, 4), (False, None)])
+        self.assertTrue(any("não existe" in p for p in problems))
+        self.assertIn('nenhum caminho chega em "C"', problems)
+        self.assertEqual(_clean_steps(DOC["steps"])[1], [])
+        self.assertIn("nenhum caminho chega ao fim", _clean_steps([{"id": "a", "text": "A", "next": "a"}])[1])
 
 
 if __name__ == "__main__":

@@ -51,7 +51,8 @@ class TestDates(unittest.TestCase):
     def test_spoken_times(self) -> None:
         cases = {
             "terça às 10h": "10:00", "14:30": "14:30", "10h30": "10:30", "às 3 da tarde": "15:00", "3 da tarde": "15:00",
-            "meio-dia": "12:00", "às 9": "09:00", "sexta": "", "05/01": "", "25:00": "", "10 homens": "",
+            "meio-dia": "12:00", "às 9": "09:00", "terça às dez": "10:00", "às duas e meia da tarde": "14:30",
+            "nove horas": "09:00", "às oito da noite": "20:00", "daqui a dez dias": "", "em duas semanas": "", "sexta": "", "05/01": "", "25:00": "", "10 homens": "",
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):

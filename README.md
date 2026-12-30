@@ -6,6 +6,7 @@ Assistente executivo corporativo desenvolvido em **Python (FastAPI) + Interface 
 
 ## Principais Recursos (v2.0)
 
+* **Secretária de verdade:** tela **Hoje**, combinados da reunião conferidos antes de ir para a agenda, POP por entrevista, memória com fonte e data, rotina do dia com avisos no Windows e o modo **Pensar comigo**.
 * **Motor de IA em 4 Slots Independentes (`Minha AURA`):**
   * **1. Escuta (STT):** Groq Whisper (`whisper-large-v3-turbo` grátis com glossário CPA), Gemini Live, OpenAI Whisper, Deepgram ou local;
   * **2. Cérebro Rápido:** Groq (`openai/gpt-oss-120b` / `qwen/qwen3.8-27b`), Gemini Flash-Lite, Claude, OpenAI, OpenRouter ou Ollama local;
@@ -43,7 +44,7 @@ Assistente executivo corporativo desenvolvido em **Python (FastAPI) + Interface 
    ```powershell
    git clone https://github.com/rafaelpflugh-glitch/AURA-2-CORP.git
    ```
-2. Dê **2 cliques em `iniciar.bat`** (cria `.venv`, instala dependências e abre automaticamente em `http://127.0.0.1:8790`).
+2. Dê **2 cliques em `iniciar.bat`** (cria `.venv`, instala dependências e abre automaticamente em `http://127.0.0.1:8790`). Para abrir junto com o Windows, ligue a opção em **Minha AURA > Assistente & Lentes**.
 3. Clique em **Minha AURA** (canto inferior esquerdo) → aba **IA & Chaves**:
    * Cole sua chave **Google Gemini** ([Google AI Studio](https://aistudio.google.com/apikey)) e/ou **Groq** ([Groq Console](https://console.groq.com/keys)) — ambas têm plano gratuito;
    * Clique em **Testar** em cada uma e depois em **Salvar**.

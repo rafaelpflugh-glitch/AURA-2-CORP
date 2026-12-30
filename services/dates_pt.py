@@ -127,11 +127,20 @@ def _find_date(txt: str, ref: date) -> date | None:
     return None
 
 
+_HOUR_WORDS = {
+    "uma": 1, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12,
+}
+
+
 def parse_time_pt(raw: str) -> str:
     """Converte "10h", "às 14:30", "meio-dia", "3 da tarde" em HH:MM. Vazio = sem horário."""
     txt = _normalize(raw)
     if re.search(r"\bmeio[- ]dia\b", txt):
-        return "12:00"
+        return "12:30" if re.search(r"\bmeio[- ]dia e meia\b", txt) else "12:00"
+    # A transcrição costuma trazer a hora por extenso: "às dez", "duas e meia da tarde"
+    txt = re.sub(rf"\b(as|pelas) ({'|'.join(_HOUR_WORDS)})\b(?! (?:dias|semanas|meses|pessoas))", lambda m: f"as {_HOUR_WORDS[m[2]]}", txt)
+    txt = re.sub(rf"\b({'|'.join(_HOUR_WORDS)})(?=( e meia)? (?:horas?|da (?:tarde|noite|manha))\b)", lambda m: str(_HOUR_WORDS[m[1]]), txt)
+    txt = re.sub(r"\b(\d{1,2})(?: horas?)? e meia\b", r"\1:30", txt)
     m = (
         re.search(r"\b(\d{1,2}):(\d{2})\b", txt)
         or re.search(r"\b(\d{1,2})\s?h(?:oras?|rs?)?\s?(\d{2})?\b", txt)

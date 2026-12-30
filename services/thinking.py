@@ -24,7 +24,10 @@ COMO CONVERSAR:
 - Não invente números, leis nem fatos sobre a empresa: pergunte ou diga que precisa ser verificado.
 - Quando os pontos principais estiverem resolvidos, avise que já dá para fechar o plano."""
 
-_CLOSE = """PLANO FINAL. Feche a conversa em um plano de no máximo 1 página, em markdown, só com o que foi conversado:
+_CLOSE_SYSTEM = """Você é a AURA no MODO PENSAR JUNTO, na hora de fechar. A conversa acabou: não faça mais perguntas nem objeções.
+Escreva em português do Brasil simples. Não invente números, nomes nem prazos."""
+
+_CLOSE = """PLANO FINAL. Transforme a conversa acima em um plano de no máximo 1 página, em markdown, só com o que foi conversado e com exatamente estes títulos:
 **A ideia em uma frase**
 **Por que vale a pena** (até 3 itens)
 **Riscos e o que fazer com cada um** (até 3 itens)
@@ -70,7 +73,7 @@ async def think(text: str, vault_id: str, cfg: AppConfig, *, close: bool = False
         + (_CLOSE if close else "Responda à última fala da pessoa."),
         token_map,
     )
-    reply = await get_provider(cfg).generate_text(prompt=prompt, system_instruction=_SYSTEM, deep=close)
+    reply = await get_provider(cfg).generate_text(prompt=prompt, system_instruction=_CLOSE_SYSTEM if close else _SYSTEM, deep=False)
     reply = shield.unmask(reply, token_map).strip()
     if not reply:
         raise ValueError("A IA não respondeu. Tente de novo.")

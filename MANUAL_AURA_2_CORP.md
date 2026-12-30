@@ -20,20 +20,37 @@ O **AURA 2 CORP** resolve os três problemas em **uma única plataforma sob cont
 
 ## 2. Mapa Completo das Funções e Como Usar
 
-O sistema é organizado em **4 telas limpas** (no PC na barra lateral e no celular na barra inferior): **AURA**, **Reuniões**, **Agenda** e **SharePoint**.
+O sistema é organizado em **4 telas limpas** (no PC na barra lateral e no celular na barra inferior): **Hoje**, **Reuniões**, **Agenda** e **Mais** (Memória, Cérebro CPA, pendências, foto, SharePoint, tradução, cofres, celular e chamada por voz).
 
-### 2.1 Tela Inicial **AURA** (Assistente Central Viva)
-É a casa principal do sistema — pensada para ser **fácil, prática e visual**:
-- **Saudação e Cartões do Agora:** logo ao abrir, mostra 3 cartões clicáveis (**Agenda**, **Última reunião** e **Cofre & SharePoint**), resumindo o seu momento real.
+### 2.1 Tela Inicial **Hoje**
+Responde a uma pergunta: **o que importa agora?**
+- **Próxima reunião**, com o que está em aberto com aquelas pessoas e o que foi decidido da última vez.
+- **Para resolver:** o que venceu ou vence hoje. Marque como feito no círculo ou toque em **Remarcar**.
+- **Nova reunião, Criar POP e Pensar comigo**, e o campo para falar ou escrever.
 - **Você pede, ela executa:** digite ou fale naturalmente no campo inferior e a AURA decide sozinha o que fazer, devolvendo **cartões interativos clicáveis**:
   - *"Vou entrar em reunião agora sobre Qualidade e Processos"* → cria a sala com a lente certa e já abre pronta para gravar.
   - *"Me lembra amanhã às 14h de revisar o fluxograma com o chefe"* → agenda na hora e entrega o cartão **Ver na Agenda**.
   - *"Gera o fluxograma da minha última reunião"* → gera o diagrama visual e entrega o botão **Ver Fluxograma**.
+  - *"O que combinamos com o Alex sobre os manuais?"* → responde com a reunião e a data de onde tirou.
+  - *"Passa a visita para sexta às 15h"* → remarca o mesmo compromisso. Se houver mais de um parecido, ela pergunta qual.
+  - *"Lembra que o Alex prefere mensagem de manhã"* → guarda na memória (veja e apague em **Mais > Memória**).
   - *"O que diz nossa proposta sobre telemetria?"* → consulta o **Cérebro CPA** e responde citando o arquivo exato.
 - **Envio inteligente de arquivos (clipe):**
   - **Imagem** → salva no SharePoint/Ctrl+V e analisa automaticamente com Visão AURA.
   - **Áudio** → cria nova reunião no cofre ativo e transcreve automaticamente.
   - **PDF / Excel / CSV / MD / TXT** → anexa e lê o conteúdo para consulta imediata.
+
+#### Combinados da reunião
+Depois da ata, a AURA mostra decisões, tarefas, responsáveis e datas para você conferir. Só o que você confirmar vai para a agenda, o Radar e a ata. As mensagens de WhatsApp para cada responsável ficam prontas; quem envia é você.
+
+#### Criar POP por entrevista
+A pessoa conta, falando ou escrevendo, como faz o trabalho. A AURA faz uma pergunta por vez sobre o que faltou e monta o POP de uma página com fluxograma, pronto para imprimir. O que não foi dito aparece em **Falta confirmar**. Sai sempre como **rascunho**: revise com quem faz o trabalho.
+
+#### Pensar comigo
+Para decidir algo. Ela questiona a ideia, um ponto por vez, em vez de só concordar. **Fechar plano** transforma a conversa em um plano curto.
+
+#### Rotina do dia (Windows)
+Em **Minha AURA > Assistente & Lentes**: resumo da manhã, aviso 10 minutos antes de reunião com pendências e fechamento do dia. Ali também fica **Abrir a AURA junto com o Windows** (vem desligado) e **Encerrar a AURA neste PC**. Os avisos só saem com a AURA aberta e não gastam IA.
 
 ### 2.2 **Falar ao Vivo** & **Chamar "AURA"** (Voz Bidirecional estilo Alexa)
 - **Falar ao Vivo (`gemini-3.8-live`):** conversa falada em tempo real (resposta em voz natural em menos de 1 segundo).
@@ -41,12 +58,12 @@ O sistema é organizado em **4 telas limpas** (no PC na barra lateral e no celul
   - **Tocar p/ falar (zero corte):** ideal para bancada ou ambiente barulhento — toque para falar o tempo que quiser e toque em **Terminar fala e enviar**.
   - **Ações por voz:** enquanto conversa, ela agenda compromissos, consulta o Radar de Pendências, pesquisa manuais no Cérebro CPA, anota ideias na reunião aberta e envia recados pro SharePoint.
 - **Chamar "AURA" (modo sentinela estilo Alexa):**
-  - Toque 1 vez em **`Chamar "AURA"`** → o botão fica verde (**`Ouvindo "AURA"…`**) com **custo zero de API** enquanto espera e ativa o **Screen Wake Lock** para a tela do celular não apagar na mesa/bancada.
+  - Em **Mais**, toque 1 vez em **`Chamar "AURA"`** → o botão fica verde (**`Ouvindo "AURA"…`**) com **custo zero de API** enquanto espera e ativa o **Screen Wake Lock** para a tela do celular não apagar na mesa/bancada.
   - Diga **`"AURA"`** ou **`"Ei, AURA"`** → toca o som suave de ativação e abre imediatamente a conversa por Voz ao Vivo (ou diga **`"AURA, iniciar reunião"`** para abrir uma sala na hora).
   - *Nota técnica:* no navegador/PWA funciona com o app aberto na tela (com tela travada no bolso, Android/iOS bloqueiam microfone de sites por segurança do sistema).
 
 ### 2.3 **Ler Foto / Câmera** (Visão Inteligente)
-Toque em **`Ler Foto / Câmera`** na tela inicial (no celular já abre a câmera traseira). Se quiser orientar a leitura, digite uma frase antes no campo de mensagem:
+Toque em **Mais > Ler foto** (no celular já abre a câmera traseira). Se quiser orientar a leitura, digite uma frase antes no campo de mensagem:
 - **Quadro branco ou rascunho em papel:** lê o esquema, renderiza o **Fluxograma visual (Mermaid)** direto no chat e traz o botão **`Salvar Fluxograma como Reunião`**.
 - **Erro no visor de impressora, etiqueta de série ou placa na bancada:** extrai **Modelo, Série e Código de Erro** em cartões estruturados, lista o passo a passo de diagnóstico técnico e entrega o botão **`Copiar Chamado / WhatsApp`**.
 - **Nota fiscal / documento fotografado:** lê e resume os campos principais.
@@ -61,13 +78,13 @@ Toque em **`Ler Foto / Câmera`** na tela inicial (no celular já abre a câmera
 - **Anexos na Pauta:** anexe PDFs ou planilhas antes da reunião para a IA cruzar com o que foi falado.
 
 ### 2.5 **Radar Visual de Pendências**
-Toque em **`Radar Pendências`** na tela inicial:
+Toque em **Mais > Todas as pendências**:
 - Junta automaticamente **todos os encaminhamentos e decisões pendentes de todas as reuniões** do cofre ativo + prazos da Agenda.
 - Mostra KPIs visuais (**Abertas**, **Atrasadas**, **Para hoje**, **Concluídas**), filtro por responsável e checkbox de conclusão.
 - Botão **`WhatsApp`** (e **`Copiar`**): abre a mensagem de cobrança educada já redigida citando a reunião e o prazo combinado.
 
 ### 2.6 **Cérebro CPA** (Base de Conhecimento Privada com Citação)
-Toque em **`Cérebro CPA`** na tela inicial:
+Toque em **Mais > Cérebro CPA**:
 - Indexa automaticamente PDFs, planilhas Excel (`.xlsx`/`.xlsm`), `.csv`, `.md` e `.txt` da sua pasta **SharePoint** + qualquer manual, POP ou tabela de **Part Numbers** que você subir em **`+ Subir documento`**.
 - Faz busca otimizada para códigos técnicos (Part Numbers, modelos de máquinas, códigos de erro `SCxxx`) e responde **exclusivamente com base nos documentos**, sempre citando **`[NomeDoArquivo · Página/Aba]`**.
 - Funciona tanto na janela do Cérebro CPA quanto perguntando direto na **AURA Home** ou pela **Voz ao Vivo**.
