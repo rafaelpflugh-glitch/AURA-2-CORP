@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
 from config import DATA_DIR, MEETINGS_DIR, ensure_dirs
+from services.dates_pt import format_date_br, parse_date_pt, to_ref_date
 from services.vaults import DEFAULT_VAULT_ID, decrypt_json_payload, is_vault_unlocked
 from storage import list_agenda, update_agenda_item
 
@@ -31,24 +31,9 @@ def _save_done_map(done_map: dict[str, str]) -> None:
     RADAR_DONE_FILE.write_text(json.dumps(done_map, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _parse_deadline_iso(raw: str) -> str:
-    txt = (raw or "").strip()
-    if not txt:
-        return ""
-    m_iso = re.search(r"(\d{4}-\d{2}-\d{2})", txt)
-    if m_iso:
-        return m_iso.group(1)
-    m_br = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", txt)
-    if m_br:
-        d = int(m_br.group(1))
-        mo = int(m_br.group(2))
-        y_raw = m_br.group(3)
-        y = datetime.now().year if not y_raw else (2000 + int(y_raw) if len(y_raw) == 2 else int(y_raw))
-        try:
-            return datetime(y, mo, d).strftime("%Y-%m-%d")
-        except ValueError:
-            return ""
-    return ""
+def _parse_deadline_iso(raw: str, said_on: str = "") -> str:
+    """Entende o prazo como foi falado, contando a partir do dia da reunião."""
+    return parse_date_pt(raw, to_ref_date(said_on))
 
 
 def _urgency_for_date(iso_date: str, done: bool) -> str:
@@ -62,6 +47,11 @@ def _urgency_for_date(iso_date: str, done: bool) -> str:
     if iso_date == today:
         return "today"
     return "upcoming"
+
+
+def _deadline_label(spoken: str, iso: str) -> str:
+    """Mostra a data real no lugar de "sexta" ou "amanhã", que perdem o sentido com o passar dos dias."""
+    return format_date_br(iso) if iso else spoken
 
 
 def _build_whatsapp_followup(owner: str, task: str, source_title: str, deadline: str) -> str:
@@ -78,6 +68,9 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
     ensure_dirs()
     vid = (vault_id or DEFAULT_VAULT_ID).strip() or DEFAULT_VAULT_ID
     done_map = _load_done_map()
+    agenda = list_agenda()
+    linked = {a["task_ref"]: a for a in agenda if a.get("task_ref")}
+    shown_refs: set[str] = set()
     items: list[dict[str, Any]] = []
 
     # 1. Itens de ação e resoluções pendentes das reuniões do cofre ativo
@@ -102,11 +95,17 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
                 task = (a.get("task") or "").strip()
                 if not task:
                     continue
-                key = f"act::{mid}::{idx}"
-                done = key in done_map
+                key = f"act::{mid}::{a.get('id') or idx}"
+                # Se a tarefa também está na agenda, vale a data e a conclusão de lá
+                ag_item = linked.get(key)
+                shown_refs.add(key)
+                done = bool(ag_item.get("done")) if ag_item else key in done_map
                 owner = (a.get("owner") or "A definir").strip() or "A definir"
                 deadline_raw = (a.get("deadline") or "").strip()
-                iso = _parse_deadline_iso(deadline_raw)
+                iso = a.get("deadline_iso") or _parse_deadline_iso(deadline_raw, mdate)
+                if ag_item and ag_item.get("date"):
+                    iso = ag_item["date"]
+                deadline_raw = _deadline_label(deadline_raw, iso)
                 wa_text = _build_whatsapp_followup(owner, task, mtitle, deadline_raw)
                 items.append({
                     "id": key,
@@ -137,7 +136,8 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
                 done = key in done_map
                 owner = (r.get("owner") or "Diretoria / Equipe").strip()
                 deadline_raw = (r.get("deadline") or "").strip()
-                iso = _parse_deadline_iso(deadline_raw)
+                iso = _parse_deadline_iso(deadline_raw, mdate)
+                deadline_raw = _deadline_label(deadline_raw, iso)
                 wa_text = _build_whatsapp_followup(owner, f"Decisão pendente: {rtitle}", mtitle, deadline_raw)
                 items.append({
                     "id": key,
@@ -157,8 +157,8 @@ def get_radar_snapshot(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
                 })
 
     # 2. Prazos e entregas pendentes da Agenda
-    for ag in list_agenda():
-        if ag.get("kind") not in {"prazo", "lembrete"}:
+    for ag in agenda:
+        if ag.get("kind") not in {"prazo", "lembrete"} or ag.get("task_ref") in shown_refs:
             continue
         done = bool(ag.get("done"))
         iso = ag.get("date") or ""
@@ -206,6 +206,10 @@ def toggle_radar_item(item_id: str, done: bool) -> dict[str, Any]:
         if not upd:
             raise FileNotFoundError("Item de agenda não encontrado.")
         return {"id": item_id, "done": bool(done)}
+
+    for ag in list_agenda():
+        if ag.get("task_ref") == item_id:
+            update_agenda_item(ag["id"], {"done": bool(done)})
 
     done_map = _load_done_map()
     if done:

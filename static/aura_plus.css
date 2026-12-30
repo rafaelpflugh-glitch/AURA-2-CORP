@@ -1,0 +1,35 @@
+/* AURA secretária — mesmas cores e raios do tema Obsidian & Glass (styles.css) */
+
+.closing-section { display: flex; flex-direction: column; gap: 8px; }
+.closing-section h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.closing-empty { margin: 0; font-size: 13px; color: var(--text-3); }
+
+.closing-row { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-recess); }
+.closing-row > input[type="checkbox"] { margin-top: 9px; flex-shrink: 0; cursor: pointer; }
+.closing-row.off .closing-main { opacity: 0.4; }
+.closing-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.closing-inline { flex-direction: row; }
+.closing-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.closing-row input[type="text"], .closing-row input[type="date"], .closing-row input[type="time"], .closing-row select,
+.closing-msg textarea, .plus-input {
+  font-family: var(--font); font-size: 13px; color: var(--text); color-scheme: dark;
+  background: var(--surface); border: 1px solid transparent; border-radius: 8px; padding: 6px 9px; min-width: 0;
+}
+.closing-row input:focus, .closing-row select:focus, .closing-msg textarea:focus, .plus-input:focus { outline: none; border-color: var(--brand-border); }
+.closing-row .closing-text { width: 100%; font-size: 14px; }
+.closing-meta input[type="text"] { flex: 1 1 130px; }
+.closing-agenda { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.closing-hint { font-size: 12px; color: var(--text-3); }
+.closing-hint.warn { color: var(--warn-text); }
+.closing-add { align-self: flex-start; margin-top: -8px; }
+.closing-done { padding: 12px 14px; border-radius: 10px; background: var(--ok-soft); color: var(--ok-text); font-size: 14px; }
+.closing-msg { display: flex; flex-direction: column; gap: 8px; }
+.closing-msg textarea { width: 100%; resize: vertical; background: var(--surface-recess); border-color: var(--border); line-height: 1.5; }
+.closing-msg-actions, .closing-end { display: flex; gap: 8px; justify-content: flex-end; }
+.modal-foot .foot-left { margin-right: auto; }
+
+@media (max-width: 640px) {
+  .closing-inline { flex-direction: column; }
+  .closing-meta input[type="date"], .closing-meta input[type="time"] { flex: 1 1 110px; }
+}

@@ -65,6 +65,7 @@ from services.auth import (
     server_password_problem,
     verify_password,
 )
+from services.assistant_api import router as assistant_router
 from services.aura_home import (
     append_home_message,
     clear_home_chat,
@@ -195,6 +196,7 @@ try:
 except TypeError:
     app = FastAPI(title="AURA Corporativo (CPA)", version="2.2.0")
 
+app.include_router(assistant_router)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 

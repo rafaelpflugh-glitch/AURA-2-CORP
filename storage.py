@@ -160,7 +160,7 @@ def list_meetings(vault_id: str | None = None) -> list[dict[str, Any]]:
                     "created_at": data.get("created_at", ""),
                     "updated_at": data.get("updated_at", ""),
                     "segments_count": len(data.get("transcript", [])),
-                    "has_minutes": bool(data.get("final_minutes")),
+                    "has_minutes": bool((data.get("final_minutes") or {}).get("markdown")),
                 }
             )
         except VaultLockedError:
@@ -493,6 +493,7 @@ def create_agenda_item(
     lens: str = "solucoes_digitais",
     meeting_id: str | None = None,
     discreet: bool = False,
+    task_ref: str = "",
 ) -> dict[str, Any]:
     items = _load_agenda_raw()
     item = {
@@ -509,6 +510,8 @@ def create_agenda_item(
         "done": False,
         "created_at": now_iso(),
     }
+    if task_ref:
+        item["task_ref"] = task_ref  # liga o item à tarefa da reunião para o Radar não contar em dobro
     items.append(item)
     _save_agenda_raw(items)
     return item

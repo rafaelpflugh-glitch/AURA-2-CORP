@@ -11,7 +11,8 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=31" />
+  <link rel="stylesheet" href="/static/styles.css?v=32" />
+  <link rel="stylesheet" href="/static/aura_plus.css?v=32" />
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
 </head>
 <body>
@@ -484,6 +485,7 @@
               <label class="btn-link" for="docAttachInput" data-tip="Anexar PDF, planilha (.xlsx/.csv) ou documento (.md/.txt) como contexto">+ Anexar</label>
               <input type="file" id="docAttachInput" accept=".pdf,.xlsx,.xlsm,.csv,.md,.txt,.json" hidden />
               <div class="minutes-toolbar hidden" id="minutesToolbar">
+                <button class="btn-link" id="btnOpenClosing" data-tip="Conferir tarefas, datas e decisões e mandar para a agenda e o Radar">Combinados</button>
                 <button class="btn-link" id="btnEditMinutes" data-tip="Editar o texto da Ata diretamente">Editar</button>
                 <button class="btn-link" id="btnOpenReprocess" data-tip="Refazer análise e ata com foco específico ou áudio completo">Reprocessar</button>
                 <div class="menu-anchor">
@@ -1641,8 +1643,28 @@
     </div>
   </div>
 
+  <!-- Modal Combinados da Reunião (conferência antes de ir para agenda, Radar e WhatsApp) -->
+  <div class="modal-backdrop hidden" id="closingModal">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3>Combinados da reunião</h3>
+          <span class="meta-subtle">Confira e ajuste. Nada vai para a agenda sem a sua confirmação.</span>
+        </div>
+        <button class="icon-btn" data-close-modal="closingModal" title="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
+      </div>
+      <div class="modal-body" id="closingBody"></div>
+      <div class="modal-foot hidden" id="closingFoot">
+        <button class="btn-link foot-left" id="btnClosingRedo">Ler de novo</button>
+        <button class="btn btn-subtle" data-close-modal="closingModal">Agora não</button>
+        <button class="btn btn-primary" id="btnClosingConfirm">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" id="toastContainer"></div>
   <div class="floating-tip hidden" id="floatingTip" role="tooltip"></div>
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=32"></script>
+  <script src="/static/aura_plus.js?v=32"></script>
 </body>
 </html>

@@ -2526,6 +2526,7 @@ async function runFinalMinutes() {
     await refreshMeetingsList();
     setStatus("Pronto", "idle");
     toast("Ata executiva pronta.", "success");
+    if (state.currentMeeting.closing?.status !== "confirmed") openClosing();
   } catch (err) {
     setStatus("Erro", "error");
     toast(err.message, "error");

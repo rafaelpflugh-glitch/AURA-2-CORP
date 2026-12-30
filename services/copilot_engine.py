@@ -14,6 +14,7 @@ from google import genai
 
 from config import AppConfig
 from providers import get_provider
+from services.closing import apply_confirmed_closing
 from services.preferences import (
     get_lens_map,
     get_merged_confidential_terms,
@@ -531,7 +532,7 @@ ESTRUTURA EXATA EM MARKDOWN:
     markdown = shield.unmask(raw_md, token_map).strip()
 
     live = meeting.get("live_analysis") or {}
-    return {
+    return apply_confirmed_closing(meeting, {
         "executive_summary": live.get("summary") or "",
         "resolutions": live.get("resolutions") or [],
         "action_items": live.get("action_items") or [],
@@ -539,7 +540,7 @@ ESTRUTURA EXATA EM MARKDOWN:
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "provider_used": provider.name,
         "redacted_count": len(token_map),
-    }
+    })
 
 
 _WEEKDAYS_PT = [

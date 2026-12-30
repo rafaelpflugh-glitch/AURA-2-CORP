@@ -1,0 +1,81 @@
+"""Rotas da AURA secretária: fechamento de reunião, POPs, rotina do dia e memória."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from config import AppConfig, load_config
+from services.closing import confirm_closing, propose_closing, task_ref
+from services.sharepoint_hub import save_minutes_to_sharepoint
+from services.vaults import DEFAULT_VAULT_ID, get_vault, is_vault_encrypted
+from storage import list_agenda, load_meeting, save_meeting
+
+router = APIRouter()
+
+
+def _get_meeting(meeting_id: str) -> dict[str, Any]:
+    meeting = load_meeting(meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Reunião não encontrada.")
+    return meeting
+
+
+def _ai_error(what: str, exc: Exception) -> HTTPException:
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail=f"{what}: {exc}")
+
+
+# ─── Fechamento da reunião ───────────────────────────────────────────────────
+
+class ClosingConfirmRequest(BaseModel):
+    decisions: list[dict[str, Any]] = Field(default_factory=list)
+    tasks: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _resave_minutes(meeting: dict[str, Any], cfg: AppConfig) -> None:
+    vid = meeting.get("vault_id", DEFAULT_VAULT_ID)
+    has_text = bool((meeting.get("final_minutes") or {}).get("markdown"))
+    if not (has_text and cfg.sharepoint_folder and cfg.sharepoint_auto_save) or is_vault_encrypted(vid):
+        return
+    try:
+        save_minutes_to_sharepoint(cfg.sharepoint_folder, meeting, vault_label=(get_vault(vid) or {}).get("name", ""))
+    except Exception:
+        pass  # a pasta sincronizada pode estar fora do ar; a ata já está salva na AURA
+
+
+@router.post("/api/meetings/{meeting_id}/closing")
+async def api_propose_closing(meeting_id: str, redo: bool = False) -> dict[str, Any]:
+    """Devolve o fechamento já conferido ou lê a reunião e propõe um novo."""
+    meeting = _get_meeting(meeting_id)
+    saved = meeting.get("closing")
+    if saved and not redo:
+        # A data pode ter sido remarcada na agenda depois da conferência
+        by_ref = {a.get("task_ref"): a for a in list_agenda() if a.get("task_ref")}
+        for row in [*saved["tasks"], *saved["events"]]:
+            item = by_ref.get(task_ref(meeting_id, row["id"]))
+            if item:
+                row["date"], row["time"] = item.get("date") or "", item.get("time") or ""
+        return saved
+    try:
+        proposal = await propose_closing(meeting, load_config())
+    except Exception as exc:
+        raise _ai_error("Não consegui ler os combinados", exc) from exc
+    return proposal
+
+
+@router.post("/api/meetings/{meeting_id}/closing/confirm")
+async def api_confirm_closing(meeting_id: str, req: ClosingConfirmRequest) -> dict[str, Any]:
+    meeting = _get_meeting(meeting_id)
+    cfg = load_config()
+    try:
+        result = confirm_closing(meeting, req.model_dump(), cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    save_meeting(meeting)
+    _resave_minutes(meeting, cfg)
+    return result
