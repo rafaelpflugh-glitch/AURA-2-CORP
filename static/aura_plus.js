@@ -473,3 +473,181 @@ async function restoreAgendaItem(item) {
     toast(`"${item.title}" voltou para a agenda.`, "success");
   } catch (err) { toast(err.message, "error"); }
 }
+
+// ─── Tela "Hoje" ─────────────────────────────────────────────────────────────
+
+const homeUi = { chat: false, think: false, today: null };
+
+const brDate = (iso) => (iso || "").split("-").reverse().join("/").slice(0, 5);
+const isoIn = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const daysToMonday = () => ((8 - new Date().getDay()) % 7) || 7;
+
+function showHomeChat(open) {
+  homeUi.chat = open;
+  document.querySelector("#auraWorkspace .aura-home-shell").classList.toggle("show-chat", open);
+  $("btnAuraClearChat").classList.toggle("hidden", !open);
+}
+
+function backToToday() {
+  setThinkMode(false);
+  showHomeChat(false);
+}
+
+async function refreshToday() {
+  $("auraStatusLine").textContent = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  $("qaShowChat").classList.toggle("hidden", !(state.auraHome?.history || []).length);
+  try {
+    homeUi.today = await api(`/api/today?vault_id=${encodeURIComponent(state.activeVaultId || "geral")}`);
+    renderToday();
+  } catch (err) {
+    $("todayBox").innerHTML = `<p class="today-free">Não consegui carregar o seu dia. ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function renderToday() {
+  const t = homeUi.today;
+  const next = t.next_meeting;
+  const shown = t.urgent.slice(0, 5);
+  const rest = t.open_count - shown.length;
+  const evening = t.time >= "17:00";
+
+  let html = "";
+  if (next) {
+    const when = next.is_today ? "Hoje" : next.date === isoIn(1) ? "Amanhã" : brDate(next.date);
+    const last = next.prep.last_meeting;
+    html += `<section class="today-next">
+      <div class="today-when">${escapeHtml(when)}${next.time ? `<strong>${escapeHtml(next.time)}</strong>` : ""}</div>
+      <div class="today-main">
+        <h2>${escapeHtml(next.title)}</h2>
+        ${next.participants ? `<p>Com ${escapeHtml(next.participants)}</p>` : ""}
+        ${next.prep.pending.length ? `<p class="today-label">Em aberto com essas pessoas</p><ul>${next.prep.pending.map((x) => `<li>${escapeHtml(x.title)} <span>${escapeHtml(x.owner)}</span></li>`).join("")}</ul>` : ""}
+        ${last?.decisions.length ? `<p class="today-label">Decidido em ${brDate(last.date)}</p><ul>${last.decisions.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>` : ""}
+      </div>
+      <button type="button" class="btn btn-subtle" id="todayStart">Abrir reunião</button>
+    </section>`;
+  }
+
+  if (shown.length) {
+    html += `<section><h3>${evening ? "Ficou aberto. Feito ou remarcamos?" : "Para resolver"}</h3><div class="today-list">${shown.map((x, i) => `
+      <div class="today-item">
+        <button type="button" class="today-check" data-today-done="${i}" aria-label="Marcar como feito: ${escapeHtml(x.title)}"></button>
+        <div class="today-text">${escapeHtml(x.title)}<small>${[
+          x.urgency === "overdue" ? `<span class="late">Venceu em ${brDate(x.deadline_iso)}</span>` : "Vence hoje",
+          x.owner && x.owner !== "Você" ? escapeHtml(x.owner) : "",
+          x.source === "agenda" ? "" : escapeHtml(x.meeting_title),
+        ].filter(Boolean).join(" · ")}</small></div>
+        <button type="button" class="btn-link" data-today-move="${i}">Remarcar</button>
+      </div>`).join("")}</div></section>`;
+  }
+
+  if (!next && !shown.length) {
+    html += `<p class="today-free">${t.open_count ? "Nada vence hoje e não há reunião marcada nos próximos dias." : "Dia livre. Peça para eu marcar um compromisso ou comece uma reunião."}</p>`;
+  }
+  if (rest > 0) html += `<button type="button" class="btn-link today-more" id="todayAll">${shown.length ? `Mais ${rest} em aberto` : `Ver ${rest} em aberto`}</button>`;
+
+  const box = $("todayBox");
+  box.innerHTML = html;
+  $("todayAll")?.addEventListener("click", openRadarModal);
+  $("todayStart")?.addEventListener("click", async () => {
+    try {
+      const res = await api(`/api/agenda/${next.id}/start-meeting`, { method: "POST" });
+      await Promise.all([refreshMeetingsList(), refreshAgenda()]);
+      await selectMeeting(res.meeting.id);
+    } catch (err) { toast(err.message, "error"); }
+  });
+  box.querySelectorAll("[data-today-done]").forEach((b) => b.addEventListener("click", () => finishToday(shown[b.dataset.todayDone], true)));
+  box.querySelectorAll("[data-today-move]").forEach((b) => b.addEventListener("click", () => offerDates(b, shown[b.dataset.todayMove])));
+}
+
+async function finishToday(item, done) {
+  try {
+    await postJson(`/api/radar/${encodeURIComponent(item.id)}`, { done }, "PATCH");
+    await Promise.all([refreshAgenda(), refreshToday()]);
+    toast(done ? `Feito: ${item.title}` : "Voltou para a lista.", "success");
+  } catch (err) { toast(err.message, "error"); }
+}
+
+function offerDates(btn, item) {
+  const row = document.createElement("div");
+  row.className = "today-dates";
+  const monday = daysToMonday();
+  row.innerHTML = `<button type="button" class="btn btn-subtle" data-day="${isoIn(1)}">Amanhã</button>
+    ${monday > 1 ? `<button type="button" class="btn btn-subtle" data-day="${isoIn(monday)}">Segunda</button>` : ""}
+    <input type="date" class="plus-input" min="${isoIn(0)}" aria-label="Outra data" />`;
+  const move = async (date) => {
+    if (!date) return;
+    try {
+      await postJson("/api/today/reschedule", { id: item.id, date });
+      await Promise.all([refreshAgenda(), refreshToday()]);
+      toast(`Remarcado para ${brDate(date)}.`, "success");
+    } catch (err) { toast(err.message, "error"); }
+  };
+  row.querySelectorAll("[data-day]").forEach((b) => b.addEventListener("click", () => move(b.dataset.day)));
+  row.querySelector("input").addEventListener("change", (e) => move(e.target.value));
+  btn.replaceWith(row);
+}
+
+// ─── Pensar comigo ───────────────────────────────────────────────────────────
+
+function setThinkMode(on) {
+  homeUi.think = on;
+  $("thinkBar").classList.toggle("hidden", !on);
+  $("auraHomeInput").placeholder = on ? "Conte a ideia, ou responda à pergunta…" : "Fale ou escreva o que precisa…";
+}
+
+function homeFeedFor(history) {
+  if (!homeUi.think) return history;
+  let start = history.length;
+  while (start > 0 && history[start - 1].mode === "think") start -= 1;
+  return history.slice(start);
+}
+
+async function closeThinkPlan() {
+  const btn = $("btnThinkClose");
+  btn.disabled = true;
+  btn.textContent = "Fechando…";
+  try {
+    const res = await postJson("/api/aura/interact", {
+      message: $("auraHomeInput").value.trim(), vault_id: state.activeVaultId || "geral", mode: "think_close",
+    });
+    $("auraHomeInput").value = "";
+    if (state.auraHome) state.auraHome.history = res.history;
+    setThinkMode(false);
+    renderAuraHomeFeed(res.history);
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Fechar plano";
+  }
+}
+
+$("qaPop").addEventListener("click", openPops);
+$("qaThink").addEventListener("click", () => {
+  setThinkMode(true);
+  showHomeChat(true);
+  renderAuraHomeFeed(state.auraHome?.history || []);
+  $("auraHomeInput").focus();
+});
+$("btnThinkClose").addEventListener("click", closeThinkPlan);
+$("btnThinkExit").addEventListener("click", () => { setThinkMode(false); renderAuraHomeFeed(state.auraHome?.history || []); });
+$("btnBackToday").addEventListener("click", () => { backToToday(); refreshToday(); });
+$("qaShowChat").addEventListener("click", () => { showHomeChat(true); renderAuraHomeFeed(state.auraHome?.history || []); });
+
+// ─── Menu "Mais" ─────────────────────────────────────────────────────────────
+
+$("navMore").addEventListener("click", () => openModal("moreModal"));
+$("mobMore").addEventListener("click", () => openModal("moreModal"));
+$("moreMemory").addEventListener("click", openMemory);
+$("moreVaults").addEventListener("click", openVaultManagerModal);
+// Fecha antes de abrir o próximo; o atalho de voz fica, para a pessoa ver que ligou
+$("moreModal").addEventListener("click", (e) => {
+  const item = e.target.closest(".more-item");
+  if (item && item.id !== "btnToggleWakeWord") closeModal("moreModal");
+}, true);
+setThinkMode(false);
+showHomeChat(false);

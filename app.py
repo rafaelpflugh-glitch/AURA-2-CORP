@@ -105,6 +105,7 @@ from services.live_voice_assistant import GeminiLiveVoiceAssistant
 from services.live_translate import GeminiLiveTranslator
 from services.mobile_session import get_or_create_mobile_token, rotate_mobile_token, verify_mobile_token
 from services.network_lan import ensure_local_https_cert, get_lan_ip, make_qr_svg
+from services.thinking import think
 from services.notifier import APP_URL, run_agenda_notifier_loop, send_windows_notification
 from services.radar import get_radar_snapshot, toggle_radar_item
 from services.trello_bridge import (
@@ -317,6 +318,7 @@ class AuraInteractRequest(BaseModel):
     message: str
     vault_id: str = DEFAULT_VAULT_ID
     meeting_id: str = ""
+    mode: str = ""  # "" conversa e ações | "think" pensar junto | "think_close" fechar o plano
 
 
 class RadarToggleRequest(BaseModel):
@@ -1843,6 +1845,8 @@ async def api_aura_home(vault_id: str = DEFAULT_VAULT_ID) -> dict[str, Any]:
 async def api_aura_interact(req: AuraInteractRequest) -> dict[str, Any]:
     cfg = load_config()
     try:
+        if req.mode in {"think", "think_close"}:
+            return await think(req.message, req.vault_id, cfg, close=req.mode == "think_close")
         return await interact_with_aura(
             req.message,
             vault_id=req.vault_id,

@@ -12,7 +12,7 @@ from config import DATA_DIR, AppConfig, ensure_dirs
 from providers import get_provider
 from services.copilot_engine import generate_deliverable, generate_final_minutes
 from services.knowledge_base import ask_knowledge_base, list_knowledge_docs
-from services.preferences import get_merged_confidential_terms
+from services.preferences import get_merged_confidential_terms, load_preferences
 from services.privacy_shield import PrivacyShield
 from services.memory import add_fact, delete_fact, list_facts, search_meetings
 from services.radar import get_radar_snapshot, toggle_radar_item
@@ -72,7 +72,7 @@ def clear_home_chat(vault_id: str = DEFAULT_VAULT_ID) -> None:
 
 
 def append_home_message(
-    role: str, text: str, cards: list[dict[str, Any]] | None = None, vault_id: str = DEFAULT_VAULT_ID
+    role: str, text: str, cards: list[dict[str, Any]] | None = None, vault_id: str = DEFAULT_VAULT_ID, mode: str = ""
 ) -> dict[str, Any]:
     msgs = _load_home_chat(vault_id)
     entry = {
@@ -80,6 +80,7 @@ def append_home_message(
         "text": text,
         "time": datetime.now().strftime("%H:%M"),
         "cards": cards or [],
+        **({"mode": mode} if mode else {}),
     }
     msgs.append(entry)
     _save_home_chat(msgs, vault_id)
@@ -145,6 +146,7 @@ def get_home_snapshot(vault_id: str, cfg: AppConfig) -> dict[str, Any]:
 
     return {
         "greeting": greeting,
+        "user_name": load_preferences().identity.user_name.strip(),
         "status_line": status_line,
         "date_label": now.strftime("%d/%m/%Y"),
         "vault": vault,

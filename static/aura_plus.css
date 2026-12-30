@@ -82,3 +82,69 @@
 .memory-item { padding: 10px 8px 10px 14px; font-size: 14px; }
 .memory-item span { flex: 1; min-width: 0; line-height: 1.45; }
 .memory-item small { display: block; color: var(--text-3); font-size: 12px; }
+
+/* Hoje */
+.aura-home-shell .aura-home-feed, .aura-home-shell .chat-head { display: none; }
+.aura-home-shell.show-chat .aura-home-feed { display: flex; }
+.aura-home-shell.show-chat .chat-head { display: block; }
+.aura-home-shell.show-chat .aura-hero, .aura-home-shell.show-chat .today, .aura-home-shell.show-chat .main-actions { display: none; }
+#auraStatusLine::first-letter { text-transform: uppercase; }
+
+.today { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+.today h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
+.today h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.today p { margin: 0; font-size: 13.5px; color: var(--text-2); }
+.today-next { display: flex; gap: 18px; align-items: flex-start; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.today-when { flex-shrink: 0; min-width: 62px; font-size: 13px; color: var(--text-3); }
+.today-when strong { display: block; font-size: 20px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.today-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.today .today-label { margin-top: 8px; font-size: 12.5px; color: var(--text-3); }
+.today-main ul { margin: 0; padding-left: 16px; font-size: 14px; line-height: 1.55; color: var(--text); }
+.today-main li span { color: var(--text-3); font-size: 12.5px; }
+.today-item { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--border); }
+.today-item:last-child { border-bottom: none; }
+.today-check { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--text-3); background: none; cursor: pointer; }
+.today-check:hover, .today-check:focus-visible { border-color: var(--ok); background: var(--ok-soft); }
+.today-text { flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.4; color: var(--text); }
+.today-text small { display: block; font-size: 12.5px; color: var(--text-3); }
+.today-text .late { color: var(--warn-text); }
+.today-dates { display: flex; gap: 6px; align-items: center; }
+.today-dates .plus-input { font-size: 13px; padding: 6px 8px; }
+.today-more { align-self: flex-start; }
+.today .today-free { padding: 18px 0; font-size: 15px; }
+.main-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Pensar comigo */
+.think-bar { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
+.think-bar span { flex: 1; }
+.think-empty { margin: auto; max-width: 420px; text-align: center; font-size: 18px; color: var(--text); }
+.think-empty small { display: block; margin-top: 8px; font-size: 14px; line-height: 1.5; color: var(--text-3); }
+
+/* Mais */
+.more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 14px; overflow-y: auto; }
+.more-item { display: flex; gap: 12px; align-items: center; padding: 12px; border: none; border-radius: 10px; background: none; color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; }
+.more-item:hover, .more-item:focus-visible { background: var(--surface-2); }
+.more-item.armed { background: var(--ok-soft); }
+.more-ico { width: 20px; flex-shrink: 0; color: var(--text-3); display: grid; place-items: center; }
+.more-ico svg { width: 20px; height: 20px; }
+.more-item strong { display: block; font-size: 14px; font-weight: 500; }
+.more-item small { font-size: 12.5px; color: var(--text-3); }
+
+@media (max-width: 960px) { .more-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) {
+  .today-next { flex-wrap: wrap; gap: 10px; padding: 14px; }
+  .today-when { min-width: 0; width: 100%; display: flex; gap: 8px; align-items: baseline; }
+  .today-main { flex-basis: 100%; }
+  .today-next .btn { width: 100%; justify-content: center; }
+  .today-item { flex-wrap: wrap; }
+  .today-dates { width: 100%; padding-left: 32px; }
+  .main-actions .btn { flex: 1 1 auto; justify-content: center; }
+  .think-bar { flex-wrap: wrap; }
+  .think-bar span { flex-basis: 100%; }
+}
+
+/* Acertos em Minha AURA */
+#settingsModal input[type="time"] { color-scheme: dark; }
+#prefLensesList input, #prefLensesList textarea { background: var(--surface-recess); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-family: var(--font); font-size: 13px; }
+.more-item > span { line-height: 1.4; }
+.more-item small { display: block; }

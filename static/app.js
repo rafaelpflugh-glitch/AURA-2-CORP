@@ -420,6 +420,8 @@ function renderVaultSelector() {
   if (picker) {
     picker.classList.toggle("encrypted", Boolean(active.encrypted));
   }
+  // A barra do cofre só aparece quando há algo a avisar: você não está no cofre padrão
+  document.querySelector(".vault-bar")?.classList.toggle("hidden", active.id === "geral");
   if ($("vaultActiveName")) $("vaultActiveName").textContent = active.name;
   if ($("vaultActiveIcon")) $("vaultActiveIcon").innerHTML = vaultLockIconSvg(active.locked, active.encrypted);
   if ($("vaultActiveAes")) $("vaultActiveAes").classList.toggle("hidden", !active.encrypted);
@@ -539,6 +541,17 @@ function renderVaultManagerList() {
       <div class="vault-row-actions"></div>
     `;
     const actions = row.querySelector(".vault-row-actions");
+
+    if (v.id !== state.activeVaultId) {
+      const btnUse = document.createElement("button");
+      btnUse.className = "btn btn-subtle";
+      btnUse.textContent = v.locked ? "Destrancar" : "Usar";
+      btnUse.addEventListener("click", () => {
+        $("vaultManagerModal").classList.add("hidden");
+        selectVault(v.id);
+      });
+      actions.appendChild(btnUse);
+    }
 
     if (!v.encrypted && !v.system) {
       const btnEnc = document.createElement("button");
@@ -4394,7 +4407,7 @@ function switchMainView(view) {
     !isMeetings || !Boolean(state.currentMeeting?.encrypted || getActiveVault()?.encrypted)
   );
   $("agendaHeaderTitle").classList.toggle("hidden", isMeetings);
-  if (isAura) $("agendaHeaderTitle").textContent = "AURA · Assistente CPA";
+  if (isAura) $("agendaHeaderTitle").textContent = "Hoje";
   if (isAgenda) $("agendaHeaderTitle").textContent = "Agenda";
   if (isSp) $("agendaHeaderTitle").textContent = "SharePoint · Pasta Sincronizada";
 
@@ -4429,8 +4442,7 @@ function renderAuraHome() {
   const snap = state.auraHome;
   if (!snap) return;
 
-  if ($("auraGreeting")) $("auraGreeting").textContent = `${snap.greeting}! Como posso ajudar?`;
-  if ($("auraStatusLine")) $("auraStatusLine").textContent = snap.status_line || "Pronta para trabalhar com você.";
+  if ($("auraGreeting")) $("auraGreeting").textContent = snap.user_name ? `${snap.greeting}, ${snap.user_name}` : snap.greeting;
 
   // Badges ao vivo nos chips de Radar e Cérebro CPA
   const rBadge = $("qaRadarBadge");
@@ -4447,60 +4459,18 @@ function renderAuraHome() {
     kbBadge.classList.toggle("hidden", docN === 0);
   }
 
-  // 3 Cartões Visuais do Agora
-  const grid = $("auraPulseGrid");
-  if (grid) {
-    const ag = snap.next_agenda;
-    const agTitle = ag ? ag.title : "Agenda livre";
-    const agSub = ag
-      ? `${ag.date ? ag.date.split("-").reverse().join("/") : "Sem data"}${ag.time ? " · " + ag.time : ""}`
-      : "Peça para eu agendar algo";
-
-    const lm = snap.latest_meeting;
-    const lmTitle = lm ? lm.title : "Nenhuma reunião ainda";
-    const lmSub = lm
-      ? `${lm.has_minutes ? "Ata pronta" : `${lm.segments_count || 0} falas`} · clique para abrir`
-      : "Clique para iniciar sua primeira sala";
-
-    const v = snap.vault || { name: "Geral CPA", encrypted: false };
-    const spCount = snap.sharepoint_inbox_count || 0;
-    const spTitle = v.name;
-    const spSub = `${v.encrypted ? "AES-256 ativo" : "Cofre aberto"} · ${spCount ? `${spCount} na entrada` : "SharePoint em dia"}`;
-
-    grid.innerHTML = `
-      <button type="button" class="aura-pulse-card tone-amber" id="pulseAgendaCard">
-        <span class="aura-pulse-kicker"><span>Agenda</span><span class="aura-pulse-badge">${snap.agenda_pending_count || 0}</span></span>
-        <span class="aura-pulse-title">${escapeHtml(agTitle)}</span>
-        <span class="aura-pulse-sub">${escapeHtml(agSub)}</span>
-      </button>
-      <button type="button" class="aura-pulse-card" id="pulseMeetingCard">
-        <span class="aura-pulse-kicker"><span>Última reunião</span><span class="aura-pulse-badge">${snap.meetings_count || 0}</span></span>
-        <span class="aura-pulse-title">${escapeHtml(lmTitle)}</span>
-        <span class="aura-pulse-sub">${escapeHtml(lmSub)}</span>
-      </button>
-      <button type="button" class="aura-pulse-card tone-green" id="pulseVaultCard">
-        <span class="aura-pulse-kicker"><span>Cofre & SharePoint</span><span class="aura-pulse-badge">${v.encrypted ? "AES-256" : "OK"}</span></span>
-        <span class="aura-pulse-title">${escapeHtml(spTitle)}</span>
-        <span class="aura-pulse-sub">${escapeHtml(spSub)}</span>
-      </button>
-    `;
-
-    $("pulseAgendaCard")?.addEventListener("click", () => switchMainView("agenda"));
-    $("pulseMeetingCard")?.addEventListener("click", () => {
-      if (lm?.id) selectMeeting(lm.id);
-      else createNewMeeting();
-    });
-    $("pulseVaultCard")?.addEventListener("click", () => switchMainView("sharepoint"));
-  }
-
+  refreshToday();
   renderAuraHomeFeed(snap.history || []);
 }
 
 function renderAuraHomeFeed(history) {
   const feed = $("auraHomeFeed");
   if (!feed) return;
-  const shell = document.querySelector("#auraWorkspace .aura-home-shell");
-  if (shell) shell.classList.toggle("has-chat", Boolean(history && history.length > 0));
+  history = homeFeedFor(history || []);
+  if (!history.length && homeUi.think) {
+    feed.innerHTML = `<p class="think-empty">Qual ideia ou decisão está na sua cabeça?<small>Conte do seu jeito. Eu aponto o que pode dar errado, um ponto por vez, e no fim fechamos um plano.</small></p>`;
+    return;
+  }
 
   if (!history.length) {
     feed.innerHTML = `
@@ -4905,7 +4875,9 @@ async function sendAuraHomeMessage(text) {
   const sendBtn = $("btnAuraHomeSend");
   if (sendBtn) sendBtn.disabled = true;
 
-  const currentHist = [...(state.auraHome?.history || []), { role: "user", text: cleaned }, { role: "aura", text: "Pensando e executando…" }];
+  const mode = homeUi.think ? "think" : "";
+  showHomeChat(true);
+  const currentHist = [...(state.auraHome?.history || []), { role: "user", text: cleaned, mode }, { mode, role: "aura", text: "Pensando e executando…" }];
   renderAuraHomeFeed(currentHist);
 
   try {
@@ -4916,6 +4888,7 @@ async function sendAuraHomeMessage(text) {
         message: cleaned,
         vault_id: state.activeVaultId || "geral",
         meeting_id: state.currentMeeting?.id || "",
+        mode,
       }),
     });
     if (state.auraHome) state.auraHome.history = res.history || [];
@@ -4948,6 +4921,8 @@ async function uploadFileToAuraHome(file) {
   const typedHint = ($("auraHomeInput")?.value || "").trim();
   if (typedHint) $("auraHomeInput").value = "";
   const isImg = (file.type || "").startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+  setThinkMode(false);
+  showHomeChat(true);
   toast(isImg ? `Lendo foto "${file.name}" com Visão AURA…` : `Enviando "${file.name}" para a AURA…`, "info");
   const fd = new FormData();
   fd.append("file", file);
@@ -4979,6 +4954,8 @@ async function refreshSharePoint(silent = false) {
     const badge = $("spInboxBadge");
     badge.textContent = inboxCount;
     badge.classList.toggle("hidden", inboxCount === 0);
+    $("moreBadge").textContent = inboxCount;
+    $("moreBadge").classList.toggle("hidden", inboxCount === 0);
     if (state.activeView === "sharepoint") {
       renderQuickClips();
       renderSharePointView();
@@ -5968,7 +5945,7 @@ function bindEvents() {
   });
   $("navSharePoint").addEventListener("click", () => switchMainView("sharepoint"));
   document.querySelectorAll("[data-mob-view]").forEach((btn) => {
-    btn.addEventListener("click", () => switchMainView(btn.dataset.mobView));
+    btn.addEventListener("click", () => { if (btn.dataset.mobView === "aura") backToToday(); switchMainView(btn.dataset.mobView); });
   });
 
   // Ponte Rápida → Ctrl+V (Texto e Imagem)
@@ -6073,7 +6050,7 @@ function bindEvents() {
   $("btnCloseDiskAudit")?.addEventListener("click", () => $("diskAuditModal")?.classList.add("hidden"));
 
   // Navegação AURA Home & ações rápidas
-  $("navAura")?.addEventListener("click", () => switchMainView("aura"));
+  $("navAura")?.addEventListener("click", () => { backToToday(); switchMainView("aura"); });
   $("btnAuraHeaderVoice")?.addEventListener("click", openVoiceLiveModal);
   $("btnAuraHeroOrb")?.addEventListener("click", openVoiceLiveModal);
   $("qaVoiceLive")?.addEventListener("click", openVoiceLiveModal);
@@ -6489,4 +6466,5 @@ function bindEvents() {
   });
 }
 
-init();
+// Espera o aura_plus.js, carregado logo depois deste arquivo
+document.addEventListener("DOMContentLoaded", init);
