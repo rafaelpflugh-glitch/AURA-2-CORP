@@ -54,6 +54,8 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+> **Senha obrigatória:** em modo servidor (Docker/nuvem) o AURA não inicia sem `AURA_ACCESS_PASSWORD` ou com a senha de exemplo do `.env.example`. O motivo aparece no log do container.
+
 ### Recomendações para o TI:
 - **HTTPS interno:** colocar atrás de **Nginx**, **Caddy** ou **Traefik** com certificado interno/Let's Encrypt (ex.: `https://aura.cpa.local` ou `https://aura.cpagrupo.com.br`) para liberar o microfone nos celulares e notebooks sem avisos.
 - **Pasta SharePoint / Nextcloud:** descomentar a linha de volume no `docker-compose.yml` e apontar `AURA_SHAREPOINT_FOLDER=/app/sharepoint` no `.env` para que todas as atas e entregáveis caiam direto na pasta da rede.

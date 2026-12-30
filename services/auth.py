@@ -21,6 +21,9 @@ _FAILED_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 _MAX_ATTEMPTS = 8
 _WINDOW_SECONDS = 300
 
+# Valor público do .env.example: nunca aceito em modo servidor
+_EXAMPLE_PASSWORD = "troque-por-uma-senha-forte"
+
 
 def get_access_password() -> str:
     """Retorna a senha corporativa configurada via variável de ambiente (vazio = login desativado)."""
@@ -29,6 +32,16 @@ def get_access_password() -> str:
 
 def is_auth_enabled() -> bool:
     return bool(get_access_password())
+
+
+def server_password_problem() -> str:
+    """Explica por que a senha não serve para modo servidor (vazio = tudo certo)."""
+    password = get_access_password()
+    if not password:
+        return "defina a variável AURA_ACCESS_PASSWORD com uma senha forte."
+    if password == _EXAMPLE_PASSWORD:
+        return "AURA_ACCESS_PASSWORD ainda é a senha de exemplo do .env.example; troque por uma senha forte."
+    return ""
 
 
 def _get_signing_key() -> bytes:

@@ -62,6 +62,7 @@ from services.auth import (
     is_https_request,
     is_request_authenticated,
     record_failed_attempt,
+    server_password_problem,
     verify_password,
 )
 from services.aura_home import (
@@ -2674,6 +2675,9 @@ async def api_close_meet_room(code: str) -> dict[str, Any]:
 
 @app.websocket("/ws/meet/{code}")
 async def ws_meet_room(websocket: WebSocket, code: str) -> None:
+    if is_auth_enabled() and not is_request_authenticated(websocket):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
     room = get_meet_room(code)
     if not room:
         await websocket.close(code=4404, reason="Room not found")
@@ -2848,8 +2852,11 @@ def _find_free_port(start_port: int = 8790, max_tries: int = 20, host: str = "12
 async def _serve_all() -> None:
     import uvicorn
 
-    cfg = load_config()
     server_mode = _is_server_mode()
+    if server_mode and (problem := server_password_problem()):
+        raise SystemExit(f"\n[ERRO] AURA 2 CORP não iniciou em modo servidor: {problem}\n")
+
+    cfg = load_config()
     requested = int(os.getenv("PORT", "8790"))
     RUNTIME_NETWORK["lan_ip"] = get_lan_ip()
 
@@ -2869,10 +2876,9 @@ async def _serve_all() -> None:
             log_level="info",
         )
         servers.append(uvicorn.Server(srv_cfg))
-        auth_label = "ATIVA (AURA_ACCESS_PASSWORD)" if is_auth_enabled() else "desativada (defina AURA_ACCESS_PASSWORD)"
         print("\n===================================================")
         print(f"  AURA 2 CORP — Modo Servidor: http://0.0.0.0:{requested}")
-        print(f"  Proteção por Login:          {auth_label}")
+        print("  Proteção por Login:          ATIVA (AURA_ACCESS_PASSWORD)")
         print("===================================================\n", flush=True)
     else:
         # Modo Piloto Local no PC (HTTP PC + HTTPS LAN para celular)
